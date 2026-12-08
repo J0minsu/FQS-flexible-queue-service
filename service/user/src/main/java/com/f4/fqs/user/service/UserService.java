@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -43,7 +44,7 @@ public class UserService {
 
         RootUser rootUser = new RootUser(encodedPassword, requestDto);
 
-        userRepository.save(rootUser);
+        saveUnique(() -> userRepository.saveAndFlush(rootUser));
 
         return RootUserDto.toResponse(rootUser);
     }
@@ -94,7 +95,7 @@ public class UserService {
                 .role(UserRoleEnum.IAM)
                 .build();
 
-        iamRepository.save(iamUser);
+        saveUnique(() -> iamRepository.saveAndFlush(iamUser));
 
         return IAMUserDto.toResponse(iamUser);
     }
@@ -106,5 +107,17 @@ public class UserService {
         return userList.stream()
                 .map(IAMUserDto::toResponse)
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * existsByEmail 확인과 저장 사이에 같은 이메일로 동시 가입이 들어오면 DB 의 unique 제약이 막아요.
+     * 그 위반을 "이미 있는 이메일" 에러로 바꿔서 500 대신 의도한 응답이 나가게 해요.
+     */
+    private void saveUnique(Runnable save) {
+        try {
+            save.run();
+        } catch (DataIntegrityViolationException e) {
+            throw new BusinessException(EMAIL_ALREADY_EXISTS, e);
+        }
     }
 }

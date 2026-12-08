@@ -3,6 +3,8 @@ package com.f4.fqs.user.model;
 
 import com.f4.fqs.user.dto.ROOT.SignUpRequestDto;
 import jakarta.persistence.CascadeType;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -35,13 +37,14 @@ public class RootUser {
     @Column(name = "group_leader_name",nullable = false)
     private String groupLeaderName;
 
-    @Column(name = "email",nullable = false)
+    @Column(name = "email", nullable = false, unique = true)
     private String email;
 
     @Column(name = "password",nullable = false)
     private String password;
 
-    @Column(name = "role")
+    @Enumerated(EnumType.STRING)
+    @Column(name = "role", length = 20)
     private UserRoleEnum role;
 
     @OneToMany(mappedBy = "rootUser", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
