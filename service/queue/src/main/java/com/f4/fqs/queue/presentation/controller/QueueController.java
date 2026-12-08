@@ -1,73 +1,50 @@
 package com.f4.fqs.queue.presentation.controller;
 
-import com.f4.fqs.commons.domain.exception.BusinessException;
 import com.f4.fqs.commons.domain.response.ResponseBody;
 import com.f4.fqs.commons.domain.response.ResponseUtil;
 import com.f4.fqs.queue.application.service.QueueService;
-import com.f4.fqs.queue.presentation.exception.QueueErrorCode;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
-import java.util.Objects;
 
 import static com.f4.fqs.commons.domain.response.ResponseUtil.createSuccessResponse;
 
-@Slf4j
+/**
+ * 큐 데이터 API. 게이트웨이가 secretKey 로 "이 키가 경로의 queueId 에 발급된 키인지" 확인한 뒤에만 여기로 와요.
+ */
 @RequiredArgsConstructor
 @RestController
-@RequestMapping("/{serviceName}/queue")
+@RequestMapping("/{queueId}/queue")
 public class QueueController {
-
-    @Value("${spring.application.name}")
-    private String serverName;
 
     private final QueueService queueService;
 
     @PostMapping("/add")
-    public Mono<ResponseEntity<ResponseBody<String>>> createUserIdAndAddOnQueue(@PathVariable String serviceName) {
+    public Mono<ResponseEntity<ResponseBody<String>>> createUserIdAndAddOnQueue(@PathVariable long queueId) {
 
-        if(!Objects.equals(serverName, serviceName)) {
-            return Mono.error(() -> new BusinessException(QueueErrorCode.INVALID_SERVER_REQUEST));
-        }
-
-        return queueService.createUserIdAndAddOnQueue()
+        return queueService.createUserIdAndAddOnQueue(queueId)
                 .map(ResponseUtil::createSuccessResponse)
                 .map(ResponseEntity::ok);
-
     }
 
     @PostMapping("/consume")
     public Mono<ResponseEntity<ResponseBody<List<String>>>> consumeQueue(
-            @PathVariable String serviceName,
+            @PathVariable long queueId,
             @RequestParam(defaultValue = "1") int size) {
 
-        if(!Objects.equals(serverName, serviceName)) {
-            return Mono.error(() -> new BusinessException(QueueErrorCode.INVALID_SERVER_REQUEST));
-        }
-        Mono<ResponseEntity<ResponseBody<List<String>>>> result = queueService.consume(size)
+        return queueService.consume(queueId, size)
                 .map(response -> ResponseEntity.ok(createSuccessResponse(response)));
-
-        return result;
     }
 
     @GetMapping("/ranks")
     public Mono<ResponseEntity<ResponseBody<Long>>> getRank(
-            @PathVariable String serviceName,
+            @PathVariable long queueId,
             @RequestParam String identifier) {
 
-        if(!Objects.equals(serverName, serviceName)) {
-            return Mono.error(() -> new BusinessException(QueueErrorCode.INVALID_SERVER_REQUEST));
-        }
-
-        Mono<ResponseEntity<ResponseBody<Long>>> result = queueService.getCurrentOrder(identifier)
+        return queueService.getCurrentOrder(queueId, identifier)
                 .map(response -> ResponseEntity.ok(createSuccessResponse(response)));
-
-        return result;
     }
-
 }

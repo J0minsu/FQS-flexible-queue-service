@@ -3,27 +3,14 @@ server:
 
 spring:
   application:
-    name: ${SERVICE_NAME}
-#  r2dbc:
-#    url: r2dbc:mysql://localhost:3306/queue
-#    username: root
-#    password: password
-#    pool.enabled: true
-#    pool.initial-size: 10
-#    pool.max-size: 50
+    # 큐 하나 = 서버 하나이던 시절에는 큐 이름이 곧 서비스 이름이었어요. 이제 모든 큐를 이 서버 풀이 처리해요.
+    name: queue-service
   data:
     redis:
-      host: ${REDIS_HOST}
+      host: ${REDIS_HOST:localhost}
       port: 6379
-      username: default
-      password: systempass
+      password: ${REDIS_PASSWORD:}
 
-  sql:
-    init:
-      mode: always
-
-  jpa:
-    open-in-view: false
   kafka:
     bootstrap-servers: localhost:9092
     producer:
@@ -41,6 +28,9 @@ eureka:
     service-url:
       defaultZone: http://localhost:19090/eureka/
 
-logging:
-  level:
-    org.springframework.r2dbc.core: debug
+fqs:
+  queue:
+    # 입장(consume)된 사용자를 순번 조회에서 "이미 입장함" 으로 알려 주는 시간
+    admitted-ttl: 10m
+    # consume 한 번에 꺼낼 수 있는 최대 인원
+    max-consume-size: 1000
