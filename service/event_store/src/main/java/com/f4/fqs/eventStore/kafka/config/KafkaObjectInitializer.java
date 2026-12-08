@@ -1,6 +1,6 @@
 package com.f4.fqs.eventStore.kafka.config;
 
-import com.f4.fqs.commons.kafka_common.message.QueueCommand;
+import com.f4.fqs.commons.kafka_common.message.QueueEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -27,7 +27,7 @@ public class KafkaObjectInitializer {
 
 
 
-/*    public KafkaReceiver<String, QueueCommand> kafkaReceiver(String server, String topic) {
+/*    public KafkaReceiver<String, QueueEvent> kafkaReceiver(String server, String topic) {
 
         Map<String, Object> props = new HashMap<>();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, server);
@@ -36,7 +36,7 @@ public class KafkaObjectInitializer {
         props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, JsonDeserializer.class);
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none"); // 이전 메시지부터 조회
 
-        ReceiverOptions<String, QueueCommand> receiverOptions = ReceiverOptions.create(props);
+        ReceiverOptions<String, QueueEvent> receiverOptions = ReceiverOptions.create(props);
         receiverOptions.subscription(Collections.singleton(topic));
         return KafkaReceiver.create(receiverOptions);
     }*/

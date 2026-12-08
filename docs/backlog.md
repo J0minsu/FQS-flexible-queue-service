@@ -113,15 +113,15 @@
 
 | ID | 분류 | 항목 | 모듈 | 선행 | 규모 | 멀티 큐 후 | 제안 | 이유 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| E1 | 🔧 | 토픽 `event` → `fqs.queue-events`, 키 `"event"` 고정 → `{tenantId}:{queueId}`, 보존 3일 | common, queue, queue_manage | A3, C1 | M | 남음 | P2 | 지금은 모든 이벤트가 한 파티션으로 몰려요 |
-| E2 | 🔧 | 이벤트 스키마에 `tenantId`, `queueId`, 이벤트 ID, `Instant` 시각 | common | A3 | S | 남음 | P2 | E1과 같이 |
+| E1 ✅ | 🔧 | 토픽 `event` → `fqs.queue-events`, 키 `"event"` 고정 → `{tenantId}:{queueId}`, 보존 3일 | common, queue, queue_manage | A3, C1 | M | 남음 | P2 | 지금은 모든 이벤트가 한 파티션으로 몰려요 |
+| E2 ✅ | 🔧 | 이벤트 스키마에 `tenantId`, `queueId`, 이벤트 ID, `Instant` 시각 | common | A3 | S | 남음 | P2 | E1과 같이. 진입 이벤트에 `seq`도 추가 (Redis 복구용) |
 | E3 | 🔧 | `common/kafka`와 `common/reactive_kafka` 통합, `BusinessException` 등 복붙 제거 | common | - | M | 남음 | P2 | `BusinessException`이 두 종류라 예외 핸들러가 못 잡을 수 있는 잠재 버그 |
 | E4 | 🧩 | event_store 재작성: 아카이브 컨슈머 (`{tenant}/{queue}/{date}.jsonl`, `END_QUEUE`에 마감 + gzip, `ArchiveStorage`) | event_store | E1, B1 | L | - | P2 | 결정된 방향과 지금 코드가 정반대 |
 | E5 | 🧩 | Kafka Streams 통계: 큐별 분당 진입 수, 예상 대기 시간 → Redis | event_store | E1 | M | - | P2 | 대기 화면의 예상 대기 시간(C10) 재료 |
 | E6 | 🧩 | 리포트 다운로드 API (요약 CSV + jsonl.gz, tenant 검증, 1년 보관) | event_store | E4 | M | - | P2 | 고객에게 보이는 기능 |
-| E7 | 🔧 | Kafka 발행 실패 건수 메트릭 | queue | - | S | 남음 | P2 | 통계 오차를 알 수 있게 |
+| E7 ✅ | 🔧 | Kafka 발행 실패 건수 메트릭 | queue | - | S | 남음 | P2 | 통계 오차를 알 수 있게 |
 | E8 ✅ | 🧹 | docker-compose Kafka가 `cp-kafka:latest` + ZooKeeper → 버전 고정 + KRaft | 인프라 | - | S | 남음 | **P1** | C1 개발 중 로컬 환경이 예고 없이 깨질 수 있어요 |
-| E9 | 🧹 | queue_manage의 블로킹 `KafkaService`가 발행 결과를 안 봄 | queue_manage | - | S | 대체 | P2 | E3 통합 때 같이 |
+| E9 ✅ | 🧹 | queue_manage의 블로킹 `KafkaService`가 발행 결과를 안 봄 | queue_manage | - | S | 대체 | P2 | E3 통합 때 같이 |
 | E10 | 🧹 | `/store` 리플레이에 큐 소유권 검사 없음 (로그인한 누구나 남의 대기자 목록 조회) | event_store | - | - | 사라짐 | ⛔ | E4에서 리플레이 API 삭제. 그 전에 외부 공개할 거면 P0 |
 | E11 | 🧹 | 리플레이가 안 끝나거나 빈 결과 [추정], 모든 토픽 구독, 블로킹 호출 | event_store | - | - | 사라짐 | ⛔ | E4에서 삭제 |
 | E12 | 🧹 | Streams `foreach` fan-out에서 재발행 유실 가능, 큐별 토픽 무한 증가 | event_store | - | - | 사라짐 | ⛔ | E4에서 삭제 |

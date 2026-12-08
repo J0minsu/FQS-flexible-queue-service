@@ -42,7 +42,7 @@ FQS(Flexible Queue Service)는 티켓팅 같은 대규모 트래픽용 **대기�
 | `service:event_store` | Kafka 이벤트 소비, 저장, 재발행 | WebFlux, Reactive MongoDB, Kafka Streams | 19098 |
 | `service:payment` | 결제 (docker-compose에 포함되지 않음) | Spring MVC, JPA | 19097 |
 | `common:domain` | 공통 응답, 예외, 유틸, 큐 Redis 키 규칙(`QueueRedisKeys`), `QueueStatus`, `QueueTier` | 라이브러리 | - |
-| `common:kafka_common` | Kafka 메시지 타입 (`QueueCommand`, `EventType`) | 라이브러리 | - |
+| `common:kafka_common` | Kafka 메시지 타입 (`QueueEvent`, `EventType`), 토픽 이름, 발행 지표 | 라이브러리 | - |
 | `common:kafka` / `common:reactive_kafka` | Kafka 프로듀서 (블로킹 / 리액티브) | 라이브러리 | - |
 
 서비스 내부 패키지는 `presentation`(controller, request) → `application`(service, response) → `domain` → `infrastructure`(config, repository, 외부 연동) 순서로 의존해요.
@@ -55,7 +55,7 @@ FQS(Flexible Queue Service)는 티켓팅 같은 대규모 트래픽용 **대기�
 - **공유 티어:** 큐마다 컨테이너를 띄우지 않아요. 무상태 큐 서버 N대 + 공유 Redis의 `queue:{queueId}:*` 키.
 - **독립 인스턴스:** 고객 1명 = k8s Namespace 1개. `QueueProvisioner` 인터페이스 뒤에 `KubernetesQueueProvisioner`(fabric8). 개발은 로컬 kind, 클라우드는 Terraform으로 EKS를 잠깐 띄우고 destroy.
 - **Redis가 대기열의 진실(source of truth)이에요.** Kafka는 기록, 아카이브, 통계용이고 핵심 경로가 아니에요. Kafka 발행이 실패해도 큐 요청은 성공시키고 로그만 남겨요.
-- **Kafka:** 모든 티어가 공유하는 클러스터 하나, 토픽은 용도별 소수(`fqs.queue-events`, 키 `{tenantId}:{queueId}`), KRaft, 4.x 버전 고정, 보존 3일.
+- **Kafka:** 모든 티어가 공유하는 클러스터 하나, 토픽은 용도별 소수(`fqs.queue-events`, 키 `{tenantId}:{queueId}`, 진입 이벤트에 `seq`), KRaft, 4.x 버전 고정, 보존 3일.
 - **시크릿:** 로컬 Vault, EKS는 Secrets Manager, 둘 다 External Secrets Operator로 k8s Secret에 동기화. 앱은 환경변수로만 읽어요.
 - **예약 정책:** 1 단위 = 초당 입장 15명 + 동시 대기자 7,500명. S/M/L = 1/2/4 단위. 15분 단위, 30분~24시간. 고객당 30% 한도. 시작 7일 이내 취소 불가.
 
@@ -75,5 +75,5 @@ FQS(Flexible Queue Service)는 티켓팅 같은 대규모 트래픽용 **대기�
 
 - 큐 Redis 키를 새로 만들 때는 `QueueRedisKeys`를 거쳐요. `{queueId}` 중괄호는 Redis Cluster 해시 태그라서 한 Lua 스크립트가 같은 큐의 여러 키를 다룰 수 있어요.
 - Lua 스크립트(`service/queue/src/main/resources/scripts/`)를 고치면 `RedisServiceTest`를 로컬 Redis로 꼭 돌려 봐요. Redis가 없으면 조용히 건너뛰어서 통과한 것처럼 보여요.
-- 이벤트(`QueueCommand`)의 `serviceName` 자리에는 지금 queueId를 넣어요 (이벤트 스키마 재설계 E 항목 전까지의 임시 규칙).
+- 큐 이벤트는 `QueueEvent`의 팩토리(`addQueue` 등)로 만들어요. 진입 이벤트에는 Redis가 준 `seq`를 꼭 넣어요. 없으면 Kafka 재생 복구에서 순서가 깨져요.
 - DB 구조가 바뀌면 `docs/migrations/`에 SQL을 남겨요. `hbm2ddl.auto=update`는 컬럼을 지우지 않아요.

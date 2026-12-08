@@ -1,7 +1,8 @@
 package com.f4.fqs.queue.application.service;
 
 import com.f4.fqs.commons.kafka_common.message.EventType;
-import com.f4.fqs.commons.kafka_common.message.QueueCommand;
+import com.f4.fqs.commons.kafka_common.message.QueueEvent;
+import com.f4.fqs.commons.kafka_common.metric.EventPublishMetrics;
 import com.f4.fqs.commons.reactive_kafka.kafka.producer.EventSourcingExecutor;
 import com.f4.fqs.commons.reactive_kafka.kafka.producer.ProducerService;
 import com.f4.fqs.queue.redis.service.RedisService;
@@ -26,7 +27,8 @@ import static org.mockito.Mockito.when;
 
 class QueueServiceEventTest {
 
-    private final List<QueueCommand> published = new CopyOnWriteArrayList<>();
+    private final List<QueueEvent> published = new CopyOnWriteArrayList<>();
+    private final List<String> keys = new CopyOnWriteArrayList<>();
     private RedisService redisService;
     private QueueService queueService;
 
@@ -34,22 +36,31 @@ class QueueServiceEventTest {
     void setUp() {
         redisService = mock(RedisService.class);
         // 뒤쪽 사용자의 발행이 먼저 끝나도록 지연을 거꾸로 준다 (응답 순서 유지 확인용)
-        ProducerService producer = (topic, message) -> Mono.delay(Duration.ofMillis(published.size() % 2 == 0 ? 50 : 1))
-                .doOnSubscribe(s -> published.add(message))
+        ProducerService producer = (topic, key, message) -> Mono.delay(Duration.ofMillis(published.size() % 2 == 0 ? 50 : 1))
+                .doOnSubscribe(s -> {
+                    published.add(message);
+                    keys.add(topic + "|" + key);
+                })
                 .then();
-        queueService = new QueueService(redisService, new EventSourcingExecutor(producer, Duration.ofSeconds(1)), 1000);
+        queueService = new QueueService(redisService, new EventSourcingExecutor(producer, Duration.ofSeconds(1), new EventPublishMetrics(null)), 1000);
     }
 
     @Test
-    void 대기열에_들어가면_ADD_QUEUE_이벤트가_발행된다() {
-        when(redisService.lineUp(eq(42L), any())).thenReturn(Mono.just(1L));
+    void 대기열에_들어가면_seq가_담긴_ADD_QUEUE_이벤트가_큐_키로_발행된다() {
+        when(redisService.lineUp(eq(42L), any())).thenReturn(Mono.just(17L));
 
-        String userId = queueService.createUserIdAndAddOnQueue(42L).block();
+        String userId = queueService.createUserIdAndAddOnQueue(7L, 42L).block();
 
         assertThat(published).hasSize(1);
-        assertThat(published.get(0).eventType()).isEqualTo(EventType.ADD_QUEUE);
-        assertThat(published.get(0).userId().toString()).isEqualTo(userId);
-        assertThat(published.get(0).serviceName()).isEqualTo("42");
+        QueueEvent event = published.get(0);
+        assertThat(event.eventType()).isEqualTo(EventType.ADD_QUEUE);
+        assertThat(event.userId().toString()).isEqualTo(userId);
+        assertThat(event.tenantId()).isEqualTo(7L);
+        assertThat(event.queueId()).isEqualTo(42L);
+        assertThat(event.seq()).isEqualTo(17L);
+        assertThat(event.eventId()).isNotNull();
+        assertThat(event.occurredAt()).isNotNull();
+        assertThat(keys).containsExactly("fqs.queue-events|7:42");
     }
 
     @Test
@@ -57,14 +68,14 @@ class QueueServiceEventTest {
         when(redisService.lineUp(eq(42L), any()))
                 .thenReturn(Mono.error(new BusinessException(QueueErrorCode.QUEUE_FULL)));
 
-        assertThatThrownBy(() -> queueService.createUserIdAndAddOnQueue(42L).block())
+        assertThatThrownBy(() -> queueService.createUserIdAndAddOnQueue(7L, 42L).block())
                 .isInstanceOf(BusinessException.class);
         assertThat(published).isEmpty();
     }
 
     @Test
     void 한_번에_꺼낼_수_있는_인원을_넘으면_거절한다() {
-        assertThatThrownBy(() -> queueService.consume(42L, 1001).block())
+        assertThatThrownBy(() -> queueService.consume(7L, 42L, 1001).block())
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(QueueErrorCode.CONSUME_SIZE_TOO_LARGE);
@@ -75,10 +86,11 @@ class QueueServiceEventTest {
         List<String> users = List.of(UUID.randomUUID().toString(), UUID.randomUUID().toString(), UUID.randomUUID().toString());
         when(redisService.consume(eq(42L), anyInt())).thenReturn(Mono.just(users));
 
-        List<String> result = queueService.consume(42L, 3).block();
+        List<String> result = queueService.consume(7L, 42L, 3).block();
 
         assertThat(result).containsExactlyElementsOf(users);
         assertThat(published).hasSize(3)
-                .allMatch(c -> c.eventType() == EventType.CONSUME_QUEUE);
+                .allMatch(c -> c.eventType() == EventType.CONSUME_QUEUE && c.seq() == null && c.queueId() == 42L);
+        assertThat(published).extracting(QueueEvent::eventId).doesNotHaveDuplicates();
     }
 }

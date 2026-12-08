@@ -377,6 +377,8 @@ Kafka 보존 기간은 **3일**로 짧게 두고, 장기 보관은 파일로 해
 | 2026-12-08 | secretKey 원문은 저장하지 않는다. DB와 Redis에는 SHA-256 해시만, Redis `secret:{hash}`에 queueId·tenantId·tier·endpoint를 같이 담아 게이트웨이가 한 번에 인증과 라우팅 | Redis가 새어도 키를 쓸 수 없고, 조회가 한 번으로 끝남 |
 | 2026-12-08 | 대기 순서는 서버 시계가 아니라 Redis `INCR` 카운터로 매긴다 | 큐 서버가 여러 대일 때 시계 차이로 순서가 뒤집히지 않음 |
 | 2026-12-08 | 예약 스케줄러 전까지 공유 티어 큐는 생성 즉시 `ACTIVE`, 닫으면 즉시 `ENDED` | 상태 머신은 먼저 깔고, 시간 기반 전이는 예약 기능(D)에서 붙임 |
+| 2026-12-08 | 큐 이벤트는 토픽 `fqs.queue-events` 하나에 키 `{tenantId}:{queueId}`로 발행. 스키마는 `schemaVersion`, `eventId`(UUID), `tenantId`, `queueId`, `eventType`, `userId`, `seq`(진입 이벤트만), `occurredAt`(UTC `Instant`) | 같은 큐는 같은 파티션이라 순서가 지켜지고, `eventId`로 중복을 거르고, `seq`가 있어야 Kafka 재생으로 Redis 대기 순서를 그대로 복구할 수 있음 |
+| 2026-12-08 | 이벤트 발행 실패는 요청을 실패시키지 않되, `fqs.events.publish{result=failure}` 지표와 로그로 반드시 남긴다 (블로킹 발행도 결과를 확인) | Redis가 진실이라는 원칙은 유지하면서, 복구 경로가 이벤트에 기대게 되었으니 빠진 이벤트를 알아챌 수 있어야 함 |
 
 ---
 

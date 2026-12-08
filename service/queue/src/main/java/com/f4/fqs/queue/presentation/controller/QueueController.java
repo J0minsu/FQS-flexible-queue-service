@@ -20,12 +20,17 @@ import static com.f4.fqs.commons.domain.response.ResponseUtil.createSuccessRespo
 @RequestMapping("/{queueId}/queue")
 public class QueueController {
 
+    /** 게이트웨이가 secretKey 를 확인한 뒤 붙여요. 클라이언트가 보낸 같은 이름의 헤더는 게이트웨이가 지워요. */
+    static final String TENANT_ID_HEADER = "X-Tenant-Id";
+
     private final QueueService queueService;
 
     @PostMapping("/add")
-    public Mono<ResponseEntity<ResponseBody<String>>> createUserIdAndAddOnQueue(@PathVariable long queueId) {
+    public Mono<ResponseEntity<ResponseBody<String>>> createUserIdAndAddOnQueue(
+            @PathVariable long queueId,
+            @RequestHeader(value = TENANT_ID_HEADER, required = false) Long tenantId) {
 
-        return queueService.createUserIdAndAddOnQueue(queueId)
+        return queueService.createUserIdAndAddOnQueue(tenantId, queueId)
                 .map(ResponseUtil::createSuccessResponse)
                 .map(ResponseEntity::ok);
     }
@@ -33,9 +38,10 @@ public class QueueController {
     @PostMapping("/consume")
     public Mono<ResponseEntity<ResponseBody<List<String>>>> consumeQueue(
             @PathVariable long queueId,
-            @RequestParam(defaultValue = "1") int size) {
+            @RequestParam(defaultValue = "1") int size,
+            @RequestHeader(value = TENANT_ID_HEADER, required = false) Long tenantId) {
 
-        return queueService.consume(queueId, size)
+        return queueService.consume(tenantId, queueId, size)
                 .map(response -> ResponseEntity.ok(createSuccessResponse(response)));
     }
 
