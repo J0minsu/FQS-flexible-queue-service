@@ -6,7 +6,7 @@ package com.f4.fqs.commons.domain.queue;
  * 공유 티어:  RESERVED → ACTIVE → CLOSING → ENDED
  * 전용 티어:  PROVISIONING → ACTIVE → CLOSING → ENDED   (프로비저닝 실패 시 FAILED)
  * </pre>
- * 예약과 스케줄러가 생기기 전까지는 큐를 만들면 바로 ACTIVE 가 되고, 닫으면 바로 ENDED 가 돼요.
+ * 예약 없이 바로 만든 큐는 ACTIVE 로 시작하고 닫으면 ENDED 예요. 예약 큐는 queue_manage 의 ReservationScheduler 가 시각에 맞춰 옮겨요.
  */
 public enum QueueStatus {
     RESERVED,

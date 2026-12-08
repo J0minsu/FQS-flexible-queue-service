@@ -35,7 +35,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health, info, loggers, mappings, metrics, shutdown, prometheus
+        include: health, info, loggers, mappings, metrics, shutdown, prometheus, redisrecovery
 
 eureka:
   client:
@@ -43,6 +43,18 @@ eureka:
       defaultZone: http://localhost:19090/eureka/
 
 fqs:
+  reservation:
+    # 공유 티어 전체 용량(단위). 1 단위 = 초당 입장 15명 + 동시 대기 7,500명. 20 단위 = 초당 300명, 동시 15만 명
+    capacity-units: 20
+    # 고객 한 명이 같은 시간대에 잡을 수 있는 비율 (20 단위면 6 단위)
+    tenant-share: 0.3
   queue:
     # 끝난 큐의 대기열 키(queue:{id}:*)를 Redis 에 남겨 둘 시간
     ended-retention: 1h
+    # 입장 기록 유지 시간. 큐 서버(service/queue)의 같은 설정과 값을 맞춰요. Redis 복구 때 입장 기록 만료 시각 계산에 써요.
+    admitted-ttl: 10m
+  recovery:
+    # Redis 가 비었는지(fqs:redis-epoch 표식 키가 없는지) 확인하는 주기. 비었으면 Kafka 재생으로 복구해요.
+    check-interval: 30s
+    # Kafka 재생이 이 시간 안에 안 끝나면 실패로 보고 다음 주기에 다시 시도해요.
+    max-replay-time: 5m

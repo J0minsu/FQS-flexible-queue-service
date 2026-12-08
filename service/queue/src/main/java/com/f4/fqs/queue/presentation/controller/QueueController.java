@@ -2,6 +2,7 @@ package com.f4.fqs.queue.presentation.controller;
 
 import com.f4.fqs.commons.domain.response.ResponseBody;
 import com.f4.fqs.commons.domain.response.ResponseUtil;
+import com.f4.fqs.queue.application.response.RankResponse;
 import com.f4.fqs.queue.application.service.QueueService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -46,7 +47,7 @@ public class QueueController {
     }
 
     @GetMapping("/ranks")
-    public Mono<ResponseEntity<ResponseBody<Long>>> getRank(
+    public Mono<ResponseEntity<ResponseBody<RankResponse>>> getRank(
             @PathVariable long queueId,
             @RequestParam String identifier) {
 

@@ -90,7 +90,39 @@ GET   /api/queue                  # 내 큐 목록 (queueId, name, status, tier,
 PATCH /api/queue/{queueId}/close  # 큐 닫기. 이후 secretKey 는 바로 거절돼요
 ```
 
-큐 상태는 `ACTIVE → ENDED`로 바뀌어요. 예약 기능이 붙으면 `RESERVED → ACTIVE → CLOSING → ENDED`가 돼요.
+바로 만든 큐는 `ACTIVE → ENDED`로 바뀌어요. 예약으로 만든 큐는 스케줄러(15초마다)가 시각에 맞춰 `RESERVED → ACTIVE`(시작) `→ CLOSING`(입장 마감, 새 진입만 막음) `→ ENDED`(종료, 연장 없음)로 옮겨요.
+
+#### 공유 티어 예약 (관리자)
+
+```http
+POST /api/queue/reservations
+Authorization: Bearer {JWT}
+Content-Type: application/json
+
+{ "name": "2027 콘서트 선예매", "packageSize": "M",
+  "startAt": "2027-01-20T19:00:00+09:00", "endAt": "2027-01-20T22:00:00+09:00",
+  "admissionCloseMinutes": null }
+```
+
+```json
+{ "success": "true", "data": {
+    "reservation": { "reservationId": 9, "queueId": 42, "packageSize": "M", "units": 2,
+                     "startAt": "2027-01-20T10:00:00Z", "endAt": "2027-01-20T13:00:00Z",
+                     "admissionCloseAt": "2027-01-20T12:42:00Z", "status": "CONFIRMED" },
+    "secretKey": "Zm9v...(43자)" } }
+```
+
+- 패키지 S/M/L = 1/2/4 단위 (1 단위 = 초당 입장 15명 + 동시 대기 7,500명).
+- 시각은 오프셋을 붙여 보내고, 응답은 UTC예요. 15분 단위, 운영 30분~24시간.
+- 예약하는 순간 `RESERVED` 큐와 `secretKey`가 생겨요. 시작 전에는 진입이 `QUEUE_005`로 거절돼요.
+- 공유 티어 전체 용량은 설정값(`fqs.reservation.capacity-units`, 기본 20 단위)이고, 한 고객은 같은 시간대에 그 30%까지 잡을 수 있어요.
+- 입장 마감은 비우면 운영 시간의 10%(5~30분), 직접 정하면 5~30분.
+
+```http
+GET    /api/queue/reservations                                  # 내 예약 목록
+DELETE /api/queue/reservations/{reservationId}                  # 취소 (시작 7일 이내는 RESERVATION_010)
+GET    /api/queue/reservations/availability?from=...&to=...     # 15분 버킷별 남은 단위 (최대 31일)
+```
 
 ### 3. 대기열 (고객 서버에서, 보통 SDK로)
 
@@ -99,7 +131,7 @@ PATCH /api/queue/{queueId}/close  # 큐 닫기. 이후 secretKey 는 바로 거�
 | 하는 일 | 요청 | 응답 `data` |
 | --- | --- | --- |
 | 줄 서기 | `POST /{queueId}/queue/add` | 대기표 ID (UUID 문자열) |
-| 내 순번 | `GET /{queueId}/queue/ranks?identifier={대기표 ID}` | 앞에 있는 사람 수 (0이면 맨 앞) |
+| 내 순번 | `GET /{queueId}/queue/ranks?identifier={대기표 ID}` | `{status, rank, pollAfterSeconds}`. `status`는 `WAITING` 또는 `ADMITTED`, `rank`는 앞에 있는 사람 수 (0이면 맨 앞), `pollAfterSeconds`는 다음 조회까지 기다릴 초 (앞에 100명 이하 2초, 1,000명 이하 5초, 그 외 10초) |
 | 입장시키기 | `POST /{queueId}/queue/consume?size={인원}` | 입장한 대기표 ID 목록 (앞에서부터, 최대 1,000명) |
 
 ```http

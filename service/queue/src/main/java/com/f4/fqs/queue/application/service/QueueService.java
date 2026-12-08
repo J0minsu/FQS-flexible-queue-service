@@ -3,6 +3,7 @@ package com.f4.fqs.queue.application.service;
 import com.f4.fqs.commons.domain.exception.BusinessException;
 import com.f4.fqs.commons.kafka_common.message.QueueEvent;
 import com.f4.fqs.commons.reactive_kafka.kafka.producer.EventSourcingExecutor;
+import com.f4.fqs.queue.application.response.RankResponse;
 import com.f4.fqs.queue.presentation.exception.QueueErrorCode;
 import com.f4.fqs.queue.redis.service.RedisService;
 import org.springframework.beans.factory.annotation.Value;
@@ -62,9 +63,18 @@ public class QueueService {
                 );
     }
 
-    public Mono<Long> getCurrentOrder(long queueId, String identifier) {
+    /**
+     * 순번 조회. 입장한 사용자는 에러(409)가 아니라 {@code ADMITTED} 상태로 답해요.
+     * 대기열에 없는 사용자(QUEUE_001)와 없는 큐(QUEUE_004)는 그대로 에러예요. SDK 시작 점검이 QUEUE_001 에 기대요.
+     */
+    public Mono<RankResponse> getCurrentOrder(long queueId, String identifier) {
 
-        return redisService.getMyRank(queueId, identifier);
+        return redisService.getMyRank(queueId, identifier)
+                .map(RankResponse::waiting)
+                .onErrorResume(QueueService::isAlreadyAdmitted, e -> Mono.just(RankResponse.admitted()));
+    }
 
+    private static boolean isAlreadyAdmitted(Throwable e) {
+        return e instanceof BusinessException be && be.getErrorCode() == QueueErrorCode.ALREADY_ADMITTED;
     }
 }
