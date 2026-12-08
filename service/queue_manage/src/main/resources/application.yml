@@ -35,7 +35,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health, info, loggers, mappings, metrics, shutdown, prometheus
+        include: health, info, loggers, mappings, metrics, shutdown, prometheus, redisrecovery
 
 eureka:
   client:
@@ -51,3 +51,10 @@ fqs:
   queue:
     # 끝난 큐의 대기열 키(queue:{id}:*)를 Redis 에 남겨 둘 시간
     ended-retention: 1h
+    # 입장 기록 유지 시간. 큐 서버(service/queue)의 같은 설정과 값을 맞춰요. Redis 복구 때 입장 기록 만료 시각 계산에 써요.
+    admitted-ttl: 10m
+  recovery:
+    # Redis 가 비었는지(fqs:redis-epoch 표식 키가 없는지) 확인하는 주기. 비었으면 Kafka 재생으로 복구해요.
+    check-interval: 30s
+    # Kafka 재생이 이 시간 안에 안 끝나면 실패로 보고 다음 주기에 다시 시도해요.
+    max-replay-time: 5m
