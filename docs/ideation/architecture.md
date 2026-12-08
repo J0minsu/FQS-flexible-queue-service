@@ -1,6 +1,6 @@
 # FQS 아키텍처 아이디에이션 노트
 
-> 최종 수정: 2026-12-08 (프로비저닝 결정 반영) · 작성: 민수
+> 최종 수정: 2026-12-08 (Kubernetes 전환 반영) · 작성: 민수
 >
 > 확정 스펙이 아니라 아이디어를 모아두는 **살아있는 노트**예요. 자유롭게 고쳐 주세요.
 > - **확정**은 맨 아래 [결정 로그](#결정-로그)에 올라간 항목뿐이에요.
@@ -48,9 +48,9 @@ flowchart LR
     RT -->|dedicated| D[B. 고객 전용 환경<br/>큐 서버 + Redis]
     QM[queue_manage] -->|예약 승인 시 키/설정 등록| SR
     QM -->|전용 환경 생성| P[QueueProvisioner]
-    P -->|local| DK[Docker 등]
-    P -->|cloud| CL[ECS Fargate<br/>AWS SDK]
-    TF[Terraform] -.->|고정 인프라| CL
+    P -->|local| DK[kind<br/>로컬 k8s]
+    P -->|cloud| CL[EKS<br/>검증 때만 잠깐]
+    TF[Terraform] -.->|apply / destroy| CL
     QM -->|등록| RT
 ```
 
@@ -114,17 +114,18 @@ flowchart LR
 
 **고객마다** 완전히 별개의 실행 환경(큐 서버 + Redis)을 띄워서, 다른 고객이나 공유 자원의 한계에 묶이지 않게 하는 티어예요. 한 고객의 큐 여러 개는 그 고객 전용 환경 안에서 같이 돌아요. 프로비저닝은 **두 층으로 나눠요.** 자세한 비교와 근거는 [provisioning.md](./provisioning.md)에 있어요.
 
-- **고정 인프라는 Terraform:** VPC, ECS 클러스터, ALB, IAM 역할처럼 자주 바뀌지 않는 공통 자원은 Terraform 코드로 관리해요.
-- **고객 전용 환경은 런타임에 생성:** 고객이 독립 인스턴스를 신청하면 queue_manage가 **AWS SDK for Java로 ECS Fargate 서비스**를 직접 만들어요. Terraform을 요청마다 실행하는 것보다 빠르고 상태 관리가 단순해요.
-- **EKS는 향후 확장:** 같은 `QueueProvisioner` 인터페이스 뒤에 구현만 추가하면 되도록 열어 둬요.
+- **런타임은 Kubernetes:** 고객이 독립 인스턴스를 신청하면 queue_manage가 **fabric8 Java 클라이언트**로 고객 전용 **Namespace**를 만들고, 그 안에 큐 서버 Deployment, Service, ResourceQuota, HPA를 배포해요. 지금의 `bash -c "docker run ..."` 방식을 대체해서 명령어 인젝션 위험도 같이 사라져요.
+- **개발과 데모는 로컬 kind:** 평소에는 내 PC의 kind 클러스터에서 개발하고 시연해요. 비용 0원이고, 클라우드와 같은 코드가 그대로 돌아요.
+- **클라우드 검증은 EKS를 잠깐만:** Terraform으로 EKS를 `apply`해서 검증하고, 끝나면 바로 `destroy`해요. 컨트롤 플레인이 시간당 약 $0.10이라 몇 시간 켜는 건 부담이 작아요. 깜빡 켜두는 사고를 막으려고 **AWS Budgets 알림**을 꼭 걸어요.
+- **ECS는 대안으로만:** 같은 `QueueProvisioner` 인터페이스 뒤에 `EcsQueueProvisioner`를 붙일 수 있게 열어 둬요.
 
 아래는 처음 검토한 런타임 후보예요.
 
 | 방식 | 어떻게 띄우나 | 장점 | 단점 |
 | --- | --- | --- | --- |
-| **ECS Fargate (채택)** | 고객 전용 환경 생성 시 queue_manage가 AWS API로 서비스를 생성 | 서버 관리 없음, 고객별 CPU/메모리 지정, 오토스케일 | 노는 시간에도 과금, 태스크 기동 수십 초 |
+| ECS Fargate (대안) | 고객 전용 환경 생성 시 queue_manage가 AWS API로 서비스를 생성 | 서버 관리 없음, 고객별 CPU/메모리 지정, 오토스케일 | 노는 시간에도 과금, 태스크 기동 수십 초 |
 | EC2 직접 생성 | 고객마다 EC2 한 대 | 격리가 가장 확실 | 부팅 느림, AMI/패치 관리 부담 큼 |
-| EKS + Karpenter (향후) | 고객마다 전용 노드/네임스페이스 | 가장 유연, 로컬 kind와 구조 동일 | 러닝커브와 운영 복잡도가 가장 높음 |
+| **Kubernetes: 로컬 kind + EKS (채택)** | 고객마다 Namespace + Deployment/Service/ResourceQuota/HPA | 로컬 kind와 클라우드가 같은 코드, 포트폴리오 가치 높음 | 러닝커브 높음, EKS는 켜두면 과금 (검증 때만 켬) |
 
 ### 알아둘 점
 
@@ -167,7 +168,7 @@ flowchart LR
 - **API/SDK 통일:** 고객은 queueId만 알면 돼요. 티어는 서버 쪽 라우팅 테이블이 알아요.
 - **같은 큐 서버 코드:** 두 티어 모두 무상태 큐 서버 + Redis 키 구조라, 배포 위치만 다르고 코드는 하나예요.
 - **게이트웨이 라우팅:** Gateway가 queueId로 라우팅 테이블(queueId → tier, endpoint)을 조회해서 공유 서버 풀이나 고객 전용 환경으로 보내요. 지금의 포트 하드코딩(8080~8090)은 이 테이블로 대체돼요.
-- **`QueueProvisioner` 인터페이스:** 이제 **독립 인스턴스(고객 전용 환경)에만** 필요해요. 환경을 띄우고 내리는 부분을 인터페이스로 빼고, 로컬용과 클라우드용 구현을 프로필로 바꿔 끼워요. 구현은 로컬용 `DockerQueueProvisioner`(docker-java)와 클라우드용 `EcsQueueProvisioner`(AWS SDK) 두 개이고, EKS 구현은 나중에 추가할 수 있어요.
+- **`QueueProvisioner` 인터페이스:** 이제 **독립 인스턴스(고객 전용 환경)에만** 필요해요. 환경을 띄우고 내리는 부분을 인터페이스로 빼고, 로컬용과 클라우드용 구현을 프로필로 바꿔 끼워요. 메인 구현은 `KubernetesQueueProvisioner`(fabric8) 하나예요. kind와 EKS는 접속 설정(kubeconfig)만 다르고 코드는 같아요. `EcsQueueProvisioner`는 필요하면 붙일 수 있는 대안이에요.
   ```java
   interface QueueProvisioner {
       ProvisionResult provision(TenantSpec spec);  // 고객 전용 환경, 비동기 시작
@@ -175,7 +176,7 @@ flowchart LR
       void deprovision(String tenantId);
   }
   ```
-- **로컬 테스트:** 로컬은 Docker 구현으로 끝까지 돌려봐요. ECS 구현은 SDK 클라이언트를 목(mock)으로 단위 테스트하고, 실제 AWS에서 짧게 통합 테스트해요. LocalStack의 ECS 에뮬레이션은 유료라 쓰지 않아요.
+- **로컬 테스트:** kind 클러스터에서 생성, 상태 조회, 삭제를 끝까지 돌려봐요. 단위 테스트는 fabric8의 목 서버를 쓰면 클러스터 없이도 돼요. 클라우드 검증만 EKS를 잠깐 띄워서 해요.
 - **큐당 상한 필수:** 공유 티어 슬롯 계산의 전제예요. 큐별 최대 대기자 수(= Redis 메모리 상한)와 요청 rate limit을 걸어요.
 
 ---
@@ -188,6 +189,26 @@ flowchart LR
 4. **슬롯 유무와 상관없이 항상 "독립 인스턴스로 운영하기" CTA를 보여준다.** 슬롯이 부족하거나 마감된 시간대에서는 CTA를 더 강조하면 업셀 전환율이 좋아요.
 
 프론트 관점 메모: 시간대 선택은 캘린더 + 타임라인 바 조합이 일반적이에요. 남은 슬롯 수는 실시간성이 중요하니, 예약 확정 직전에 서버에서 한 번 더 검증하고 실패 시 "방금 마감됐어요" 안내를 띄우는 흐름이 필요해요.
+
+---
+
+## 용어집 (인프라 입문용)
+
+백엔드 개념에 빗대서 정리했어요.
+
+| 용어 | 한 줄 설명 | 백엔드 비유 |
+| --- | --- | --- |
+| 컨테이너 | 앱과 실행 환경을 한 덩어리로 묶어 어디서나 똑같이 돌게 한 것 | 의존성까지 다 넣은 fat JAR를 OS째로 포장한 것 |
+| Kubernetes (k8s) | 컨테이너 여러 개를 알아서 배치하고, 죽으면 살리고, 늘리고 줄이는 관리 시스템 | 컨테이너 전용 WAS + 오케스트레이터. "이 상태로 유지해 줘"라고 선언하면 맞춰 줌 |
+| Namespace | 한 클러스터 안을 칸막이로 나눈 논리 구역 | DB 하나 안의 스키마. FQS에서는 고객 1명 = Namespace 1개 |
+| Deployment | "이 이미지로 컨테이너 N개를 항상 띄워 둬"라는 선언 | 스프링 앱 인스턴스 N대를 유지해 주는 설정 + 무중단 배포 |
+| Service | 바뀌는 컨테이너들 앞에 고정 주소를 붙여 주는 것 | 내부용 로드밸런서 + 서비스 디스커버리(Eureka 같은 역할) |
+| ResourceQuota | Namespace 하나가 쓸 수 있는 CPU, 메모리 총량 제한 | 테넌트별 커넥션 풀 상한이나 쿼터. 한 고객이 클러스터를 다 먹지 못하게 함 |
+| HPA | CPU 같은 지표를 보고 Deployment의 컨테이너 수를 자동으로 늘리고 줄임 | 트래픽 기반 오토스케일링 스케줄러 |
+| kind | 내 PC의 Docker 안에 k8s 클러스터를 띄우는 도구 | 로컬 H2나 Testcontainers처럼, 운영과 같은 환경을 로컬에 흉내 냄 |
+| EKS | AWS가 k8s의 두뇌(컨트롤 플레인)를 대신 운영해 주는 관리형 k8s | RDS가 DB를 대신 운영해 주듯 k8s를 대신 운영. 켜져 있는 동안 시간당 과금 |
+| fabric8 | Java로 k8s에 리소스를 만들고 조회하는 클라이언트 라이브러리 | k8s용 JDBC 드라이버나 RestTemplate. queue_manage가 이걸로 고객 환경을 만듦 |
+| Terraform | 클라우드 자원(VPC, EKS 등)을 코드로 선언하고 만들거나 지우는 도구 | 인프라용 Flyway 마이그레이션. `apply`로 만들고 `destroy`로 한 번에 지움 |
 
 ---
 
@@ -217,7 +238,7 @@ flowchart LR
 - [x] 프로젝트 목표 → 포트폴리오 우선, 실제로 동작하게 (결정 로그)
 - [x] 공유 티어 구조 → 무상태 공유 큐 서버 + 큐별 Redis 키 (결정 로그)
 - [x] 독립 인스턴스 분리 단위 → 고객 단위 (결정 로그)
-- [x] 독립 인스턴스 프로비저닝 기술 → 고정 인프라 Terraform + 런타임 ECS Fargate(AWS SDK) (결정 로그)
+- [x] 독립 인스턴스 프로비저닝 기술 → Kubernetes (로컬 kind, 클라우드 검증은 Terraform으로 EKS를 잠깐), fabric8 클라이언트 (결정 로그)
 - [x] 슬롯 단위 → 처리량 기반 + S/M/L 패키지 (결정 로그)
 - [x] 예약 종료 정책 → 칼같이 종료 + 유연한 입장 마감 (결정 로그)
 - [x] 고객당 동시 예약 한도 → 전체 용량의 30% (결정 로그)
@@ -226,7 +247,7 @@ flowchart LR
 - [ ] 입장 마감 기본값 확정 (제안: 운영 시간의 10%, 최소 5분, 최대 30분)
 - [ ] 운영 시간 규칙 확정 (제안: 15분 단위, 최소 30분, 최대 24시간)
 - [ ] 고객 전용 환경의 Redis: 관리형 vs 컨테이너
-- [x] 로컬 테스트 방법 → Docker 구현 + ECS 구현은 목 테스트와 짧은 실환경 테스트
+- [x] 로컬 테스트 방법 → kind 클러스터 + fabric8 목 서버
 - [ ] 요금 모델: 슬롯 시간 기준 vs 트래픽/방문자 기준
 
 ---
@@ -248,7 +269,8 @@ flowchart LR
 | 2026-12-08 | 운영 시간에 최소/최대와 시간 단위를 둔다 (값은 제안 상태) | 짧은 운영 허용과 장기 독점 방지 |
 | 2026-12-08 | 고객당 동시 예약 한도는 전체 용량의 30% | 시간대 독점 방지, 초과 수요는 독립 인스턴스로 유도 |
 | 2026-12-08 | 운영 시작 7일 이내에는 취소 불가. 단계별 환불 등은 향후 정책으로 기록 | 직전 취소 용량은 재판매가 어려움 |
-| 2026-12-08 | 고정 인프라는 Terraform, 고객 전용 환경은 queue_manage가 AWS SDK로 ECS Fargate에 런타임 생성. EKS는 같은 인터페이스 뒤의 향후 확장 | 서버 관리 없음, 생성이 빠르고 상태 관리 단순 ([provisioning.md](./provisioning.md)) |
+| 2026-12-08 | ~~고정 인프라는 Terraform, 고객 전용 환경은 queue_manage가 AWS SDK로 ECS Fargate에 런타임 생성. EKS는 같은 인터페이스 뒤의 향후 확장~~ (아래 결정으로 대체) | 서버 관리 없음, 생성이 빠르고 상태 관리 단순 ([provisioning.md](./provisioning.md)) |
+| 2026-12-08 | **(위 ECS 결정 대체)** 독립 인스턴스는 Kubernetes로 간다. 개발과 데모는 로컬 kind, 클라우드 검증은 Terraform으로 EKS를 잠깐 띄우고 destroy. queue_manage는 fabric8로 고객별 Namespace + Deployment/Service/ResourceQuota/HPA 생성. ECS는 같은 인터페이스 뒤의 대안 | 주목적이 포트폴리오. kind로 로컬과 클라우드가 같은 코드, 잠깐 켜는 EKS는 시간당 약 $0.10으로 저렴, 멀티테넌트 k8s의 어필 가치 ([provisioning.md](./provisioning.md)) |
 
 ---
 
