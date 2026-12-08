@@ -1,6 +1,6 @@
 # FQS 아키텍처 아이디에이션 노트
 
-> 최종 수정: 2026-12-08 (Kubernetes 전환 반영) · 작성: 민수
+> 최종 수정: 2026-12-08 (Kafka 결정 반영) · 작성: 민수
 >
 > 확정 스펙이 아니라 아이디어를 모아두는 **살아있는 노트**예요. 자유롭게 고쳐 주세요.
 > - **확정**은 맨 아래 [결정 로그](#결정-로그)에 올라간 항목뿐이에요.
@@ -181,6 +181,69 @@ flowchart LR
 
 ---
 
+## 이벤트 파이프라인 (Kafka)
+
+Kafka는 대기열의 핵심 경로(줄 서기, 순번)에 있지 않아요. 그 역할은 Redis가 하고, Kafka는 **이벤트 기록, 아카이브, 실시간 통계**를 맡아요. 그래서 모든 티어가 **공유 Kafka 클러스터 하나**를 같이 써요. 자세한 코드 분석은 프로젝트 파일 `analysis/kafka-review.md`에 있어요.
+
+```mermaid
+flowchart LR
+    QS[큐 서버<br/>공유/전용] -->|진입, 소비, 시작, 종료 이벤트| K[(공유 Kafka<br/>fqs.queue-events<br/>key = tenant:queue)]
+    QM[queue_manage] --> K
+    K --> ES[event_store 컨슈머]
+    ES -->|실시간 append| F[tenant/queue/date.jsonl]
+    ES -->|큐 종료 이벤트| AR[압축 + 보관<br/>로컬: PV 또는 MinIO<br/>EKS: S3]
+    K --> KS[Kafka Streams<br/>윈도우 집계]
+    KS --> ST[예상 대기 시간<br/>큐별 분당 진입 수]
+```
+
+### 클러스터 구성
+
+| 항목 | 로컬 (kind) | 클라우드 검증 (EKS) |
+| --- | --- | --- |
+| 배포 | Strimzi 오퍼레이터 | Strimzi 오퍼레이터 (같은 매니페스트) |
+| 모드 | KRaft (ZooKeeper 없음) | KRaft |
+| 브로커 수 | 1 | 3 |
+| 복제(RF) | 1 | 3, `min.insync.replicas=2` |
+| 버전 | Kafka 4.x 중 특정 버전 고정 (`latest` 금지) | 같음 |
+
+- 공유 Kafka는 `fqs-platform` 같은 플랫폼 Namespace에 한 번만 둬요. 고객 Namespace를 만들 때 Kafka를 기다리지 않아요.
+- 고객 전용 Kafka(예: 고객별 MSK)는 계약상 꼭 필요할 때만 쓰는 프리미엄 옵션으로 남겨요.
+
+### 토픽과 테넌트 분리
+
+- 큐마다 토픽을 만들지 않고 **용도별 소수 토픽**을 둬요. 예: `fqs.queue-events`
+- **메시지 키 = `{tenantId}:{queueId}`**. 같은 큐의 이벤트는 같은 파티션에 들어가서 순서가 보장되고, 큐가 늘면 파티션 수를 늘려요.
+- tenantId는 payload나 헤더에도 넣어서 고객별로 걸러 볼 수 있게 해요.
+- 전용 티어 고객에게는 `fqs.{tenantId}.*` 접두사 토픽과 **prefix ACL**을 줘요. 그 고객의 서비스 계정은 자기 토픽만 읽고 쓸 수 있어요.
+- 한 고객의 이벤트 폭주가 다른 고객에게 번지지 않게 고객별 quota를 걸어요.
+
+### 아카이브: 큐 한 사이클이 끝나면 파일로 보관
+
+Kafka는 보존 기간을 짧게 두고, 장기 보관은 파일로 해요.
+
+1. event_store 컨슈머가 이벤트가 들어오는 대로 큐별 파일 `{tenant}/{queue}/{date}.jsonl`에 한 줄씩 append해요.
+2. 큐 종료 이벤트가 오면 그 파일을 마감하고 압축해서 저장소로 옮겨요. 로컬은 PV(PersistentVolume)나 MinIO, EKS는 S3예요.
+3. 고객은 이 파일로 **운영 리포트를 다운로드**할 수 있어요.
+
+- 대안: Kafka Connect의 S3 sink 커넥터로 같은 일을 코드 없이 할 수 있어요. 다만 "큐 종료 시점에 파일 하나로 마감"하는 규칙은 직접 만드는 쪽이 다루기 쉬워요.
+
+### Kafka Streams: 실시간 통계 전용
+
+지금 코드처럼 "읽어서 다른 토픽에 다시 쓰기"에는 Streams가 필요 없어요. Streams는 윈도우 집계가 필요한 **실시간 통계**에만 써요.
+
+- **큐별 분당 진입 수:** 1분 텀블링 윈도우로 진입 이벤트를 세요.
+- **예상 대기 시간:** 최근 소비(입장) 속도와 현재 대기 인원으로 계산해요. 예: 대기 인원 ÷ 최근 분당 입장 수.
+
+두 기능 모두 대기 화면과 고객 대시보드에 보여주는 걸로 확정했어요.
+
+### 지금 코드에서 고칠 것
+
+- **[미해결 버그]** `common/reactive_kafka`의 `EventSourcingExecutor`가 `send()`가 돌려준 Mono를 구독하지 않아요. 그래서 큐 서버의 진입/소비 이벤트가 **Kafka에 하나도 발행되지 않아요.** `send()`의 Mono를 그대로 반환하도록 고쳐야 해요.
+- docker-compose의 `cp-kafka:latest` + ZooKeeper 조합은 Kafka 4.0부터 동작하지 않을 수 있어요. 버전 고정 + KRaft로 바꾸고, k8s로 가면 Strimzi로 옮겨요.
+- 큐별 토픽 동적 생성과 Streams `foreach` fan-out 코드는 토픽 재설계와 함께 지워요.
+
+---
+
 ## 예약 화면 흐름과 CTA
 
 1. 고객이 운영할 날짜와 시간대(시작~끝)를 고른다.
@@ -248,6 +311,8 @@ flowchart LR
 - [ ] 운영 시간 규칙 확정 (제안: 15분 단위, 최소 30분, 최대 24시간)
 - [ ] 고객 전용 환경의 Redis: 관리형 vs 컨테이너
 - [x] 로컬 테스트 방법 → kind 클러스터 + fabric8 목 서버
+- [ ] Kafka 보존 기간 값 (아카이브 전까지 며칠 둘지)
+- [ ] 아카이브 리포트를 얼마나 보관할지, 다운로드 형식 (jsonl 그대로 vs CSV 요약)
 - [ ] 요금 모델: 슬롯 시간 기준 vs 트래픽/방문자 기준
 
 ---
@@ -271,12 +336,18 @@ flowchart LR
 | 2026-12-08 | 운영 시작 7일 이내에는 취소 불가. 단계별 환불 등은 향후 정책으로 기록 | 직전 취소 용량은 재판매가 어려움 |
 | 2026-12-08 | ~~고정 인프라는 Terraform, 고객 전용 환경은 queue_manage가 AWS SDK로 ECS Fargate에 런타임 생성. EKS는 같은 인터페이스 뒤의 향후 확장~~ (아래 결정으로 대체) | 서버 관리 없음, 생성이 빠르고 상태 관리 단순 ([provisioning.md](./provisioning.md)) |
 | 2026-12-08 | **(위 ECS 결정 대체)** 독립 인스턴스는 Kubernetes로 간다. 개발과 데모는 로컬 kind, 클라우드 검증은 Terraform으로 EKS를 잠깐 띄우고 destroy. queue_manage는 fabric8로 고객별 Namespace + Deployment/Service/ResourceQuota/HPA 생성. ECS는 같은 인터페이스 뒤의 대안 | 주목적이 포트폴리오. kind로 로컬과 클라우드가 같은 코드, 잠깐 켜는 EKS는 시간당 약 $0.10으로 저렴, 멀티테넌트 k8s의 어필 가치 ([provisioning.md](./provisioning.md)) |
+| 2026-12-08 | Kafka는 고객별이 아니라 모든 티어가 공유하는 클러스터 하나로 간다 | Kafka는 기록과 통계용이라 Redis만큼 강한 격리가 필요 없음, 운영 대상 하나, 비용 절감 |
+| 2026-12-08 | 큐 이벤트는 event_store가 큐별 jsonl 파일에 실시간 append하고, 큐 종료 시 압축해서 PV/MinIO(로컬), S3(EKS)에 보관. Kafka 보존은 짧게. 고객 리포트 다운로드 제공 | 장기 보관은 파일이 싸고 단순, Kafka를 저장소로 쓰지 않음 |
+| 2026-12-08 | Kafka Streams는 실시간 통계(예상 대기 시간, 큐별 분당 진입 수)에만 쓴다. 두 기능 도입 확정 | 단순 재발행에는 일반 컨슈머로 충분, 윈도우 집계에는 Streams가 적합 |
+| 2026-12-08 | 토픽은 용도별 소수(`fqs.queue-events`, 키 `tenant:queue`). 전용 고객은 접두사 토픽 + prefix ACL. 배포는 Strimzi | 큐별 토픽은 메타데이터 부담과 운영 문제, kind와 EKS에서 같은 매니페스트 |
+| 2026-12-08 | KRaft 모드, Kafka 4.x 특정 버전 고정. kind는 브로커 1/RF 1, EKS는 브로커 3/RF 3/min.insync 2 | ZooKeeper는 4.0에서 제거, `latest`는 예고 없이 깨질 수 있음 |
 
 ---
 
 ## 참고 링크
 
 - [provisioning.md (프로비저닝 기술 선정)](./provisioning.md)
+- 프로젝트 파일 `analysis/kafka-review.md` (Kafka / Kafka Streams 코드 검토)
 - [이전 분석 리포트 (현재 구조 분석)](https://claude.ai/artifact/1xJgDKfZa4DR85CEKPAeHj)
 - [Queue-it 고가용성 백서](https://queue-it.com/media/vm3ol1li/queue-it-high-availability-white-paper.pdf)
 - [Cloudflare Waiting Room 구현기](https://blog.cloudflare.com/building-waiting-room-on-workers-and-durable-objects)
