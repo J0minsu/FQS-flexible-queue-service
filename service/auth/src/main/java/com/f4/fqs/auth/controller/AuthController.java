@@ -47,7 +47,7 @@ public class AuthController {
 
         RootUserDto rootUserDto = authService.login(requestDto);
 
-        String jwt = authService.createAccessToken(rootUserDto.getId(), requestDto.getEmail(), UserRoleEnum.ROOT.getAuthority());
+        String jwt = authService.createAccessToken(rootUserDto.getId(), rootUserDto.getId(), requestDto.getEmail(), UserRoleEnum.ROOT.getAuthority());
 
         response.addHeader("Authorization", jwt);
 
@@ -61,7 +61,7 @@ public class AuthController {
 
         IAMUserDto iamUserDto = authService.login(requestDto);
 
-        String jwt = authService.createAccessToken(iamUserDto.getId(), requestDto.getEmail(), UserRoleEnum.IAM.getAuthority());
+        String jwt = authService.createAccessToken(iamUserDto.getId(), iamUserDto.getGroupId(), requestDto.getEmail(), UserRoleEnum.IAM.getAuthority());
 
         response.addHeader("Authorization", jwt);
 

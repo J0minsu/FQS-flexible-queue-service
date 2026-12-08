@@ -30,10 +30,15 @@ public class JwtUtil {
         this.secretKey = Keys.hmacShaKeyFor(Decoders.BASE64URL.decode(secretKey));
     }
 
-    public String createAccessToken(Long id, String email, String role) {
+    /**
+     * @param tenantId 고객(테넌트) 식별자. ROOT 는 자기 id, IAM 은 소속 그룹(ROOT)의 id 예요.
+     *                 예약, 큐 소유권, 이벤트 키가 모두 이 값을 기준으로 해요.
+     */
+    public String createAccessToken(Long id, Long tenantId, String email, String role) {
         return BEARER_PREFIX +
                 Jwts.builder()
                         .claim("id", id)
+                        .claim("tenantId", tenantId)
                         .claim("email", email)
                         .claim("role", role)
                         .issuer(issuer)

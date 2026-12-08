@@ -98,16 +98,44 @@ class GatewayAuthenticationFilterTest {
     }
 
     @Test
+    void IAM_토큰은_소속_그룹의_tenantId_를_전달한다() {
+        run(MockServerHttpRequest.get("/api/queue")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token(9L, 7L, "ROLE_IAM")));
+
+        HttpHeaders headers = forwarded.get().getHeaders();
+        assertThat(headers.getFirst("X-User-Id")).isEqualTo("9");
+        assertThat(headers.getFirst("X-Tenant-Id")).isEqualTo("7");
+    }
+
+    @Test
+    void tenantId_클레임이_없는_예전_ROOT_토큰은_id_를_tenantId_로_쓴다() {
+        run(MockServerHttpRequest.get("/api/queue")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token(7L, "ROLE_ROOT")));
+
+        assertThat(forwarded.get().getHeaders().getFirst("X-Tenant-Id")).isEqualTo("7");
+    }
+
+    @Test
+    void tenantId_클레임이_없는_예전_IAM_토큰은_tenantId_헤더를_붙이지_않는다() {
+        run(MockServerHttpRequest.get("/api/queue")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token(9L, "ROLE_IAM")));
+
+        assertThat(forwarded.get().getHeaders().containsKey("X-Tenant-Id")).isFalse();
+    }
+
+    @Test
     void 클라이언트가_위조한_내부헤더는_제거된다() {
         run(MockServerHttpRequest.post("/api/queue")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token(7L, "ROLE_IAM"))
                 .header("X-User-Id", "1")
                 .header("X-User-Roles", "ROLE_ROOT")
+                .header("X-Tenant-Id", "1")
                 .header("X-SecretKey", "forged"));
 
         HttpHeaders headers = forwarded.get().getHeaders();
         assertThat(headers.get("X-User-Id")).containsExactly("7");
         assertThat(headers.get("X-User-Roles")).containsExactly("ROLE_IAM");
+        assertThat(headers.containsKey("X-Tenant-Id")).isFalse();
         assertThat(headers.containsKey("X-SecretKey")).isFalse();
     }
 
@@ -139,6 +167,15 @@ class GatewayAuthenticationFilterTest {
 
         assertThat(forwarded.get()).isNull();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    private static String token(Long id, Long tenantId, String role) {
+        return Jwts.builder()
+                .claim("id", id)
+                .claim("tenantId", tenantId)
+                .claim("role", role)
+                .signWith(Keys.hmacShaKeyFor(Base64.getDecoder().decode(JWT_SECRET)))
+                .compact();
     }
 
     private static String token(Long id, String role) {

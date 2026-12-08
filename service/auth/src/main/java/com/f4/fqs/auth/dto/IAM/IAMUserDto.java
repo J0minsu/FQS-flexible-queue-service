@@ -7,6 +7,7 @@ import lombok.Getter;
 public class IAMUserDto {
     private String groupName;
     private Long id;
+    private Long groupId;
     private String name;
     private String email;
     private String role;
