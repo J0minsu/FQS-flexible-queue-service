@@ -57,19 +57,28 @@ public class Queue extends BaseEntity {
 
     private LocalDateTime endedAt;
 
-    private Queue(Long tenantId, Long createdBy, String name, String secretKeyHash, QueueTier tier, int maxWaiting) {
+    private Queue(Long tenantId, Long createdBy, String name, String secretKeyHash, QueueTier tier, int maxWaiting,
+                  QueueStatus initialStatus) {
         this.tenantId = tenantId;
         this.createdBy = createdBy;
         this.name = name;
         this.secretKeyHash = secretKeyHash;
         this.tier = tier;
         this.maxWaiting = maxWaiting;
-        // 예약과 스케줄러(D2)가 생기기 전까지 공유 티어 큐는 만들자마자 ACTIVE 예요.
-        this.status = QueueStatus.ACTIVE;
+        this.status = initialStatus;
     }
 
+    /** 예약 없이 바로 쓰는 공유 티어 큐. 만들자마자 ACTIVE 예요 (개발과 데모용 경로). */
     public static Queue createShared(Long tenantId, Long createdBy, String name, String secretKeyHash, int maxWaiting) {
-        return new Queue(tenantId, createdBy, name, secretKeyHash, QueueTier.SHARED, maxWaiting);
+        return new Queue(tenantId, createdBy, name, secretKeyHash, QueueTier.SHARED, maxWaiting, QueueStatus.ACTIVE);
+    }
+
+    /**
+     * 예약으로 만든 공유 티어 큐. 시작 시각까지 RESERVED 라서 키는 있어도 진입은 거절돼요 (QUEUE_005).
+     * 시작 시각에 스케줄러(D2)가 ACTIVE 로 바꿔요.
+     */
+    public static Queue createReserved(Long tenantId, Long createdBy, String name, String secretKeyHash, int maxWaiting) {
+        return new Queue(tenantId, createdBy, name, secretKeyHash, QueueTier.SHARED, maxWaiting, QueueStatus.RESERVED);
     }
 
     public boolean isOwnedBy(Long tenantId) {

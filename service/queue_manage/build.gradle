@@ -27,6 +27,7 @@ dependencies {
 //    implementation 'com.github.docker-java:docker-java:3.0.6'
     runtimeOnly 'com.mysql:mysql-connector-j'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testRuntimeOnly 'com.h2database:h2' // CapacityLedger 조건부 UPDATE 테스트 (MySQL 모드)
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
     // jaxb
