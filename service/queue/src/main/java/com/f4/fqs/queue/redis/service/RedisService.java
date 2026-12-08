@@ -51,8 +51,10 @@ public class RedisService {
 
     public Mono<Long> getMyRank(String userId) {
 
+        // ZRANK 는 대기열에 없으면 에러가 아니라 빈 결과(nil)를 돌려줘요. 빈 Mono 를 그대로 반환하면
+        // 본문 없는 200 이 나가서, 대기열에 없는 사용자도 에러 코드로 알려 줘요.
         return reactiveRedisTemplate.opsForZSet().rank(QUEUE_NAME, userId)
-                .onErrorMap((e) -> new BusinessException(QueueErrorCode.NOT_EXIST_WAITING_INFO));
+                .switchIfEmpty(Mono.error(() -> new BusinessException(QueueErrorCode.NOT_EXIST_WAITING_INFO)));
 
     }
 
