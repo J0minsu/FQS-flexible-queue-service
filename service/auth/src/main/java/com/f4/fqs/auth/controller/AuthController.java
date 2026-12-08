@@ -72,7 +72,7 @@ public class AuthController {
 
     @PreAuthorize("isAuthenticated() and hasRole('ROLE_ROOT')")
     @PostMapping("/createIAM")
-    public ResponseEntity<?> creatIAMAccount(@RequestBody CreateAccountRequest request,
+    public ResponseEntity<?> creatIAMAccount(@RequestBody @Valid CreateAccountRequest request,
             @AuthenticationPrincipal JwtAuthentication jwtAuthentication) {
 
         Long userId = jwtAuthentication.getUserId();
