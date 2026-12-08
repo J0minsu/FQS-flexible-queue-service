@@ -1,3 +1,16 @@
+pluginManagement {
+    repositories {
+        // Maven Central 의 Google Cloud 미러. GitHub Actions 처럼 IP 를 여럿이 같이 쓰는 환경에서
+        // repo.maven.apache.org 가 429(Too Many Requests)로 막는 일이 잦아서 먼저 여기서 받아요.
+        // 미러에 아직 없는 파일은 다음 저장소(원본)에서 받아요.
+        maven {
+            name = 'MavenCentralGoogleMirror'
+            url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+        }
+        gradlePluginPortal()
+    }
+}
+
 plugins {
     id("de.fayard.refreshVersions") version "0.40.2"
 }

@@ -9,6 +9,11 @@ allprojects {
 	version = '0.0.1-SNAPSHOT'
 
 	repositories {
+		// settings.gradle 의 pluginManagement 와 같은 이유로 Google 미러를 먼저 써요.
+		maven {
+			name = 'MavenCentralGoogleMirror'
+			url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+		}
 		mavenCentral()
 	}
 }
