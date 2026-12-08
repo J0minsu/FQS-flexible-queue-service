@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>큐 데이터 API(/{queueName}/queue/{add|consume|ranks}) 는 {@value #SECRET_KEY_HEADER} 헤더로만 인증하며,
  *       secretKey 가 경로의 queueName 에 실제로 발급된 키인지까지 확인한다.</li>
- *   <li>그 외 API 는 Bearer JWT 로 인증하고, 검증된 사용자 정보를 X-User-Id / X-User-Roles 로 전달한다.</li>
+ *   <li>그 외 API 는 Bearer JWT 로 인증하고, 검증된 사용자 정보를 X-User-Id / X-User-Roles / X-Tenant-Id 로 전달한다.</li>
  *   <li>클라이언트가 내부용 헤더를 위조해 보내지 못하도록 요청마다 먼저 제거한다.</li>
  *   <li>JWT 서명 키는 어떤 경우에도 하위 서비스로 전달하지 않는다.</li>
  * </ul>
@@ -36,12 +36,13 @@ public class GatewayAuthenticationFilter implements WebFilter {
     public static final String SECRET_KEY_HEADER = "X-Secret-Key";
     public static final String USER_ID_HEADER = "X-User-Id";
     public static final String USER_ROLES_HEADER = "X-User-Roles";
+    public static final String TENANT_ID_HEADER = "X-Tenant-Id";
 
     /** 예전 버전 게이트웨이가 JWT 서명 키를 실어 보내던 헤더. 외부에서 들어와도 제거한다. */
     private static final String LEGACY_INTERNAL_SECRET_HEADER = "X-SecretKey";
 
     private static final List<String> INTERNAL_HEADERS =
-            List.of(USER_ID_HEADER, USER_ROLES_HEADER, LEGACY_INTERNAL_SECRET_HEADER);
+            List.of(USER_ID_HEADER, USER_ROLES_HEADER, TENANT_ID_HEADER, LEGACY_INTERNAL_SECRET_HEADER);
 
     private static final Pattern QUEUE_DATA_PATH = Pattern.compile("^/([^/]+)/queue/(add|consume|ranks)$");
 
@@ -120,9 +121,25 @@ public class GatewayAuthenticationFilter implements WebFilter {
             return reject(exchange, HttpStatus.UNAUTHORIZED);
         }
 
-        return chain.filter(mutate(exchange, b -> b
-                .header(USER_ID_HEADER, id.toString())
-                .header(USER_ROLES_HEADER, role.toString())));
+        Object tenantId = resolveTenantId(claims.get("tenantId"), id, role);
+        return chain.filter(mutate(exchange, b -> {
+            b.header(USER_ID_HEADER, id.toString())
+                    .header(USER_ROLES_HEADER, role.toString());
+            if (tenantId != null) {
+                b.header(TENANT_ID_HEADER, tenantId.toString());
+            }
+        }));
+    }
+
+    /**
+     * tenantId 클레임이 없는 예전 토큰도 ROOT 는 자기 id 가 곧 tenantId 라서 채워 줘요.
+     * 예전 IAM 토큰은 소속 그룹을 알 수 없어서 헤더를 붙이지 않아요 (다시 로그인하면 생겨요).
+     */
+    private static Object resolveTenantId(Object tenantIdClaim, Object id, Object role) {
+        if (tenantIdClaim != null) {
+            return tenantIdClaim;
+        }
+        return "ROLE_ROOT".equals(role) ? id : null;
     }
 
     private static Mono<Void> reject(ServerWebExchange exchange, HttpStatus status) {
