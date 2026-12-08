@@ -28,6 +28,9 @@ eureka:
   client:
     service-url:
       defaultZone: http://eureka:19090/eureka/
+  instance:
+    # 같은 이미지를 여러 대 띄우면 컨테이너 호스트명이 제각각이라 IP 로 등록해요.
+    prefer-ip-address: true
 
 fqs:
   queue:
