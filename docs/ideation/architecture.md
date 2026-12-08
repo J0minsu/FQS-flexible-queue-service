@@ -1,6 +1,6 @@
 # FQS 아키텍처 아이디에이션 노트
 
-> 최종 수정: 2026-12-08 (예약 정책 반영) · 작성: 민수
+> 최종 수정: 2026-12-08 (프로비저닝 결정 반영) · 작성: 민수
 >
 > 확정 스펙이 아니라 아이디어를 모아두는 **살아있는 노트**예요. 자유롭게 고쳐 주세요.
 > - **확정**은 맨 아래 [결정 로그](#결정-로그)에 올라간 항목뿐이에요.
@@ -49,7 +49,8 @@ flowchart LR
     QM[queue_manage] -->|예약 승인 시 키/설정 등록| SR
     QM -->|전용 환경 생성| P[QueueProvisioner]
     P -->|local| DK[Docker 등]
-    P -->|cloud| CL[런타임 조사 중]
+    P -->|cloud| CL[ECS Fargate<br/>AWS SDK]
+    TF[Terraform] -.->|고정 인프라| CL
     QM -->|등록| RT
 ```
 
@@ -111,13 +112,19 @@ flowchart LR
 
 ## B. 독립 인스턴스
 
-**고객마다** 완전히 별개의 실행 환경(큐 서버 + Redis)을 띄워서, 다른 고객이나 공유 자원의 한계에 묶이지 않게 하는 티어예요. 한 고객의 큐 여러 개는 그 고객 전용 환경 안에서 같이 돌아요. 어떤 기술로 띄울지(ECS, Kubernetes, Terraform 등)는 별도로 조사 중이에요. 아래는 처음 검토한 후보예요.
+**고객마다** 완전히 별개의 실행 환경(큐 서버 + Redis)을 띄워서, 다른 고객이나 공유 자원의 한계에 묶이지 않게 하는 티어예요. 한 고객의 큐 여러 개는 그 고객 전용 환경 안에서 같이 돌아요. 프로비저닝은 **두 층으로 나눠요.** 자세한 비교와 근거는 [provisioning.md](./provisioning.md)에 있어요.
+
+- **고정 인프라는 Terraform:** VPC, ECS 클러스터, ALB, IAM 역할처럼 자주 바뀌지 않는 공통 자원은 Terraform 코드로 관리해요.
+- **고객 전용 환경은 런타임에 생성:** 고객이 독립 인스턴스를 신청하면 queue_manage가 **AWS SDK for Java로 ECS Fargate 서비스**를 직접 만들어요. Terraform을 요청마다 실행하는 것보다 빠르고 상태 관리가 단순해요.
+- **EKS는 향후 확장:** 같은 `QueueProvisioner` 인터페이스 뒤에 구현만 추가하면 되도록 열어 둬요.
+
+아래는 처음 검토한 런타임 후보예요.
 
 | 방식 | 어떻게 띄우나 | 장점 | 단점 |
 | --- | --- | --- | --- |
-| ECS Fargate | 고객 전용 환경 생성 시 queue_manage가 AWS API로 서비스를 생성 | 서버 관리 없음, 고객별 CPU/메모리 지정, 오토스케일 | 노는 시간에도 과금, 태스크 기동 수십 초 |
+| **ECS Fargate (채택)** | 고객 전용 환경 생성 시 queue_manage가 AWS API로 서비스를 생성 | 서버 관리 없음, 고객별 CPU/메모리 지정, 오토스케일 | 노는 시간에도 과금, 태스크 기동 수십 초 |
 | EC2 직접 생성 | 고객마다 EC2 한 대 | 격리가 가장 확실 | 부팅 느림, AMI/패치 관리 부담 큼 |
-| EKS + Karpenter | 고객마다 전용 노드/네임스페이스 | 가장 유연, 로컬 kind와 구조 동일 | 러닝커브와 운영 복잡도가 가장 높음 |
+| EKS + Karpenter (향후) | 고객마다 전용 노드/네임스페이스 | 가장 유연, 로컬 kind와 구조 동일 | 러닝커브와 운영 복잡도가 가장 높음 |
 
 ### 알아둘 점
 
@@ -160,7 +167,7 @@ flowchart LR
 - **API/SDK 통일:** 고객은 queueId만 알면 돼요. 티어는 서버 쪽 라우팅 테이블이 알아요.
 - **같은 큐 서버 코드:** 두 티어 모두 무상태 큐 서버 + Redis 키 구조라, 배포 위치만 다르고 코드는 하나예요.
 - **게이트웨이 라우팅:** Gateway가 queueId로 라우팅 테이블(queueId → tier, endpoint)을 조회해서 공유 서버 풀이나 고객 전용 환경으로 보내요. 지금의 포트 하드코딩(8080~8090)은 이 테이블로 대체돼요.
-- **`QueueProvisioner` 인터페이스:** 이제 **독립 인스턴스(고객 전용 환경)에만** 필요해요. 환경을 띄우고 내리는 부분을 인터페이스로 빼고, 로컬용과 클라우드용 구현을 프로필로 바꿔 끼워요. 클라우드 구현 기술은 조사 결과에 따라 정해요.
+- **`QueueProvisioner` 인터페이스:** 이제 **독립 인스턴스(고객 전용 환경)에만** 필요해요. 환경을 띄우고 내리는 부분을 인터페이스로 빼고, 로컬용과 클라우드용 구현을 프로필로 바꿔 끼워요. 구현은 로컬용 `DockerQueueProvisioner`(docker-java)와 클라우드용 `EcsQueueProvisioner`(AWS SDK) 두 개이고, EKS 구현은 나중에 추가할 수 있어요.
   ```java
   interface QueueProvisioner {
       ProvisionResult provision(TenantSpec spec);  // 고객 전용 환경, 비동기 시작
@@ -168,7 +175,7 @@ flowchart LR
       void deprovision(String tenantId);
   }
   ```
-- **로컬 테스트:** 기본은 Docker 구현으로 충분해요. 클라우드와 더 비슷하게 맞추고 싶으면 로컬 k8s(kind)도 선택지예요. [열린 질문] kind까지 갈지.
+- **로컬 테스트:** 로컬은 Docker 구현으로 끝까지 돌려봐요. ECS 구현은 SDK 클라이언트를 목(mock)으로 단위 테스트하고, 실제 AWS에서 짧게 통합 테스트해요. LocalStack의 ECS 에뮬레이션은 유료라 쓰지 않아요.
 - **큐당 상한 필수:** 공유 티어 슬롯 계산의 전제예요. 큐별 최대 대기자 수(= Redis 메모리 상한)와 요청 rate limit을 걸어요.
 
 ---
@@ -210,7 +217,7 @@ flowchart LR
 - [x] 프로젝트 목표 → 포트폴리오 우선, 실제로 동작하게 (결정 로그)
 - [x] 공유 티어 구조 → 무상태 공유 큐 서버 + 큐별 Redis 키 (결정 로그)
 - [x] 독립 인스턴스 분리 단위 → 고객 단위 (결정 로그)
-- [ ] 독립 인스턴스 프로비저닝 기술: ECS / Kubernetes / Terraform 등 (조사 중)
+- [x] 독립 인스턴스 프로비저닝 기술 → 고정 인프라 Terraform + 런타임 ECS Fargate(AWS SDK) (결정 로그)
 - [x] 슬롯 단위 → 처리량 기반 + S/M/L 패키지 (결정 로그)
 - [x] 예약 종료 정책 → 칼같이 종료 + 유연한 입장 마감 (결정 로그)
 - [x] 고객당 동시 예약 한도 → 전체 용량의 30% (결정 로그)
@@ -219,7 +226,7 @@ flowchart LR
 - [ ] 입장 마감 기본값 확정 (제안: 운영 시간의 10%, 최소 5분, 최대 30분)
 - [ ] 운영 시간 규칙 확정 (제안: 15분 단위, 최소 30분, 최대 24시간)
 - [ ] 고객 전용 환경의 Redis: 관리형 vs 컨테이너
-- [ ] 로컬 테스트 방법 (프로비저닝 기술 조사 결과에 따라)
+- [x] 로컬 테스트 방법 → Docker 구현 + ECS 구현은 목 테스트와 짧은 실환경 테스트
 - [ ] 요금 모델: 슬롯 시간 기준 vs 트래픽/방문자 기준
 
 ---
@@ -241,11 +248,13 @@ flowchart LR
 | 2026-12-08 | 운영 시간에 최소/최대와 시간 단위를 둔다 (값은 제안 상태) | 짧은 운영 허용과 장기 독점 방지 |
 | 2026-12-08 | 고객당 동시 예약 한도는 전체 용량의 30% | 시간대 독점 방지, 초과 수요는 독립 인스턴스로 유도 |
 | 2026-12-08 | 운영 시작 7일 이내에는 취소 불가. 단계별 환불 등은 향후 정책으로 기록 | 직전 취소 용량은 재판매가 어려움 |
+| 2026-12-08 | 고정 인프라는 Terraform, 고객 전용 환경은 queue_manage가 AWS SDK로 ECS Fargate에 런타임 생성. EKS는 같은 인터페이스 뒤의 향후 확장 | 서버 관리 없음, 생성이 빠르고 상태 관리 단순 ([provisioning.md](./provisioning.md)) |
 
 ---
 
 ## 참고 링크
 
+- [provisioning.md (프로비저닝 기술 선정)](./provisioning.md)
 - [이전 분석 리포트 (현재 구조 분석)](https://claude.ai/artifact/1xJgDKfZa4DR85CEKPAeHj)
 - [Queue-it 고가용성 백서](https://queue-it.com/media/vm3ol1li/queue-it-high-availability-white-paper.pdf)
 - [Cloudflare Waiting Room 구현기](https://blog.cloudflare.com/building-waiting-room-on-workers-and-durable-objects)
