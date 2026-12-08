@@ -29,41 +29,39 @@ public class AuthService {
     }
 
 
+    /** user 서비스의 에러는 UserServiceErrorDecoder 가 원인 그대로 BusinessException 으로 바꿔 줘요. */
     public RootUserDto signup(SignUpRequestDto requestDto) {
-
-        try {
-            return userServiceClient.signup(requestDto).getBody();
-        }catch (Exception e){
-            throw new BusinessException(FAIL_TO_SIGNUP);
-        }
+        return call(() -> userServiceClient.signup(requestDto).getBody());
     }
 
     //root 계정 로그인
     public RootUserDto login(LogInRequestDto requestDto) {
-
-        try{
-            return userServiceClient.login(requestDto).getBody();
-        }catch (Exception e){
-            throw new BusinessException(FAIL_TO_ROOT_LOGIN);
-        }
+        return call(() -> userServiceClient.login(requestDto).getBody());
     }
 
     //IAM 계정 로그인
     public IAMUserDto login(LogInIAMRequestDto requestDto) {
-
-        try {
-            return userServiceClient.login(requestDto).getBody();
-        }catch (Exception e){
-            throw new BusinessException(FAIL_TO_IAM_LOGIN);
-        }
+        return call(() -> userServiceClient.login(requestDto).getBody());
     }
 
     public IAMUserDto createAccount(CreateAccountRequest request) {
 
-        return userServiceClient.creatIAMAccount(request).getBody();
+        return call(() -> userServiceClient.creatIAMAccount(request).getBody());
     }
 
     public List<IAMUserDto> getAllUsers(Long rootId) {
-        return userServiceClient.getMembers(rootId).getBody();
+        return call(() -> userServiceClient.getMembers(rootId).getBody());
+    }
+
+    /** 에러 디코더가 만든 BusinessException 은 그대로 올리고, 연결 실패 같은 나머지는 503 으로 바꿔요. */
+    private static <T> T call(java.util.function.Supplier<T> request) {
+        try {
+            return request.get();
+        } catch (BusinessException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.error("user-service call failed: {}", e.getMessage());
+            throw new BusinessException(USER_SERVICE_UNAVAILABLE, e);
+        }
     }
 }

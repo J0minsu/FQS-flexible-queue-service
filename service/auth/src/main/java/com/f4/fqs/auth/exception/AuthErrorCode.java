@@ -15,9 +15,8 @@ public enum AuthErrorCode implements ErrorCode {
     // Security
     NOT_AUTHORIZATION(403, "SECURITY_001", "권한이 없습니다. - auth"),
 
-    FAIL_TO_SIGNUP(400,"AUTH_001","회원가입 중 문제가 발생했습니다."),
-    FAIL_TO_ROOT_LOGIN(400,"AUTH_002","Root 로그인 중 문제가 발생했습니다."),
-    FAIL_TO_IAM_LOGIN(400, "AUTH_003", "IAM 로그인 중 문제가 발생했습니다. ");
+    // user 서비스가 원인을 알려 주면 그 코드(USER_xxx)를 그대로 전달하고, 연결 실패나 5xx 일 때만 이걸 써요.
+    USER_SERVICE_UNAVAILABLE(503, "AUTH_004", "사용자 서비스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.");
     private final int status;
     private final String code;
     private final String message;

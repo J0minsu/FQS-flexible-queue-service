@@ -82,7 +82,7 @@ public class GatewayAuthenticationFilter implements WebFilter {
             return authenticateBySecretKey(sanitized, chain, Long.parseLong(queuePath.group(1)));
         }
         if (QUEUE_ROUTE_LIKE_PATH.matcher(path).matches()) {
-            return reject(sanitized, HttpStatus.NOT_FOUND);
+            return reject(sanitized, GatewayError.NOT_FOUND);
         }
 
         return authenticateByJwt(sanitized, chain);
@@ -92,7 +92,7 @@ public class GatewayAuthenticationFilter implements WebFilter {
         String secretKey = exchange.getRequest().getHeaders().getFirst(SECRET_KEY_HEADER);
 
         if (secretKey == null || secretKey.isBlank()) {
-            return reject(exchange, HttpStatus.UNAUTHORIZED);
+            return reject(exchange, GatewayError.SECRET_KEY_MISSING);
         }
 
         return queueAccessResolver.resolve(secretKey, queueId)
@@ -110,7 +110,7 @@ public class GatewayAuthenticationFilter implements WebFilter {
                 .flatMap(authorized -> chain.filter(authorized).thenReturn(true))
                 .switchIfEmpty(Mono.defer(() -> {
                     log.info("Rejected queue request: secret key does not belong to queue [{}]", queueId);
-                    return reject(exchange, HttpStatus.FORBIDDEN).thenReturn(false);
+                    return reject(exchange, GatewayError.SECRET_KEY_NOT_FOR_QUEUE).thenReturn(false);
                 }))
                 .then();
     }
@@ -119,7 +119,7 @@ public class GatewayAuthenticationFilter implements WebFilter {
         String authHeader = exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
 
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
-            return reject(exchange, HttpStatus.FORBIDDEN);
+            return reject(exchange, GatewayError.TOKEN_MISSING);
         }
 
         Claims claims;
@@ -131,13 +131,13 @@ public class GatewayAuthenticationFilter implements WebFilter {
                     .getPayload();
         } catch (JwtException | IllegalArgumentException e) {
             log.info("JWT validation failed: {}", e.getMessage());
-            return reject(exchange, HttpStatus.UNAUTHORIZED);
+            return reject(exchange, GatewayError.TOKEN_INVALID);
         }
 
         Object id = claims.get("id");
         Object role = claims.get("role");
         if (id == null || role == null) {
-            return reject(exchange, HttpStatus.UNAUTHORIZED);
+            return reject(exchange, GatewayError.TOKEN_INVALID);
         }
 
         Object tenantId = resolveTenantId(claims.get("tenantId"), id, role);
@@ -161,9 +161,36 @@ public class GatewayAuthenticationFilter implements WebFilter {
         return "ROLE_ROOT".equals(role) ? id : null;
     }
 
-    private static Mono<Void> reject(ServerWebExchange exchange, HttpStatus status) {
-        exchange.getResponse().setStatusCode(status);
-        return exchange.getResponse().setComplete();
+    /**
+     * 거절 사유를 다른 서비스와 같은 모양({success:false, code, msg})의 JSON 으로 알려 줘요.
+     * 예전에는 본문이 없어서 SDK 와 사람이 상태 코드만 보고 원인을 짐작해야 했어요.
+     */
+    private static Mono<Void> reject(ServerWebExchange exchange, GatewayError error) {
+        var response = exchange.getResponse();
+        response.setStatusCode(error.status);
+        response.getHeaders().setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
+        byte[] body = ("{\"success\":\"false\",\"code\":\"" + error.code + "\",\"msg\":\"" + error.message + "\"}")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
+    }
+
+    /** 게이트웨이가 직접 거절하는 경우. 메시지에는 따옴표나 역슬래시를 넣지 않아요 (JSON 을 손으로 만들어서요). */
+    enum GatewayError {
+        SECRET_KEY_MISSING(HttpStatus.UNAUTHORIZED, "GATEWAY_001", "X-Secret-Key 헤더가 필요합니다."),
+        SECRET_KEY_NOT_FOR_QUEUE(HttpStatus.FORBIDDEN, "GATEWAY_002", "이 대기열에 발급된 secretKey 가 아니거나 이미 닫힌 대기열입니다."),
+        TOKEN_MISSING(HttpStatus.UNAUTHORIZED, "GATEWAY_003", "Authorization: Bearer 토큰이 필요합니다."),
+        TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "GATEWAY_004", "토큰이 올바르지 않거나 만료되었습니다. 다시 로그인해 주세요."),
+        NOT_FOUND(HttpStatus.NOT_FOUND, "GATEWAY_005", "존재하지 않는 경로입니다.");
+
+        final HttpStatus status;
+        final String code;
+        final String message;
+
+        GatewayError(HttpStatus status, String code, String message) {
+            this.status = status;
+            this.code = code;
+            this.message = message;
+        }
     }
 
     private static ServerWebExchange mutate(ServerWebExchange exchange,
