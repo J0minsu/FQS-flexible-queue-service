@@ -91,8 +91,8 @@
 | C5 ✅ | 🧩 | 소비할 때 입장 완료 상태 기록 (`queue:{id}:admitted`, TTL) | queue | C1 | S | 남음 | **P1** | "내 차례가 됐다"와 "잘못된 ID"를 구분할 수 없는 문제의 근본 해결 |
 | C6 ✅ | 🧹 | `consume`의 `size` 상한 없음 | queue | - | S | 남음 | P1 | C1 작업 중에 같이 |
 | C7 ✅ | 🧹 | 미사용 record (`AddQueueRequest`, `FindRankRequest` 등) | queue | - | S | 남음 | P1 | C1 작업 중에 같이 |
-| C8 | 🔧 | 순번 응답을 숫자에서 객체로 `{status, rank, pollAfterSeconds, estimatedWaitSeconds}` (기존 응답 호환 유지) | queue | C5 | M | 남음 | P2 | SDK 2차(F10)와 같이 |
-| C9 | 🧩 | 적응형 폴링 간격 (`pollAfterSeconds`: 2초/5초/10초) | queue | C8 | S | 남음 | P2 | 결정 로그에 있는 기능. 순번 조회 부하를 줄여요 |
+| C8 ✅ | 🔧 | 순번 응답을 숫자에서 객체로 `{status, rank, pollAfterSeconds}` (호환 없이 교체, 결정 로그. `estimatedWaitSeconds`는 C10에서) | queue | C5 | M | 남음 | P2 | SDK 2차(F10)와 같이 |
+| C9 ✅ | 🧩 | 적응형 폴링 간격 (`pollAfterSeconds`: 2초/5초/10초) | queue | C8 | S | 남음 | P2 | 결정 로그에 있는 기능. 순번 조회 부하를 줄여요 |
 | C10 | 🧩 | 예상 대기 시간 | queue | C8, E5 | S | 남음 | P2 | Streams 통계(E5)가 먼저 있어야 해요 |
 | C11 | 🧩 | 패키지별 초당 입장 상한 (소비 Lua에 토큰 버킷, 15/30/60명) | queue | C1, D1 | M | 남음 | P2 | 예약 패키지가 있어야 의미가 있어요 |
 | C12 | 🔧 | Kafka가 죽으면 모든 진입이 2초씩 느려짐 (서킷 브레이커 등) | queue | - | M | 남음 | P3 | 지금 정책(타임아웃 후 무시)으로도 동작은 해요 |

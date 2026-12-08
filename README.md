@@ -93,7 +93,7 @@ PATCH /api/queue/{queueId}/close  # 큐 닫기. 이후 secretKey 는 바로 거�
 | 하는 일 | 요청 | 응답 `data` |
 | --- | --- | --- |
 | 줄 서기 | `POST /{queueId}/queue/add` | 대기표 ID (UUID 문자열) |
-| 내 순번 | `GET /{queueId}/queue/ranks?identifier={대기표 ID}` | 앞에 있는 사람 수 (0이면 맨 앞) |
+| 내 순번 | `GET /{queueId}/queue/ranks?identifier={대기표 ID}` | `{status, rank, pollAfterSeconds}`. `status`는 `WAITING` 또는 `ADMITTED`, `rank`는 앞에 있는 사람 수 (0이면 맨 앞), `pollAfterSeconds`는 다음 조회까지 기다릴 초 (앞에 100명 이하 2초, 1,000명 이하 5초, 그 외 10초) |
 | 입장시키기 | `POST /{queueId}/queue/consume?size={인원}` | 입장한 대기표 ID 목록 (앞에서부터, 최대 1,000명) |
 
 ```http
