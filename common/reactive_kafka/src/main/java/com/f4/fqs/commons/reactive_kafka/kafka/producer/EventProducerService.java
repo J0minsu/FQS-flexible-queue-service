@@ -7,10 +7,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.core.reactive.ReactiveKafkaProducerTemplate;
 import org.springframework.stereotype.Service;
-import reactor.core.Disposable;
 import reactor.core.publisher.Mono;
-
-import java.util.Objects;
 
 @Slf4j
 @Service
@@ -23,9 +20,11 @@ public final class EventProducerService implements ProducerService {
     public Mono<Void> send(String topic, QueueCommand message) {
 
         return producer.send(topic, topic, message)
-                .doOnError(e -> log.error("이벤트 생성 에러 발생 :: {}", e.getMessage()))
-                .onErrorMap(e -> new BusinessException(StoreErrorCode.FAILED_SEND_EVENT))
-                .then(Mono.empty());
+                .flatMap(result -> result.exception() == null
+                        ? Mono.<Void>empty()
+                        : Mono.error(result.exception()))
+                .onErrorMap(e -> !(e instanceof BusinessException),
+                        e -> new BusinessException(StoreErrorCode.FAILED_SEND_EVENT, e));
     }
 
 }

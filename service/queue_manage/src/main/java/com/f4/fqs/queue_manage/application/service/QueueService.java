@@ -15,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,7 +36,7 @@ import static com.f4.fqs.queue_manage.presentation.exception.QueueErrorCode.*;
 public class QueueService {
 
     private final QueueRepository queueRepository;
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate stringRedisTemplate;
     private final RedisTemplate<String, ApiRoute> redisRouteTemplate;
     private final DockerService dockerService;
     private final PortManager portManager;
@@ -79,8 +80,12 @@ public class QueueService {
         return queueRepository.save(queue);
     }
 
+    /**
+     * 게이트웨이가 "이 secretKey 가 이 큐의 키인지"를 검사할 때 읽는 매핑.
+     * key = secretKey (Set), member = queueName (따옴표 없는 평문 문자열)
+     */
     private void saveQueueInfoToRedis(String secretKey, Queue queue) {
-        redisTemplate.opsForSet().add(secretKey, queue.getName());
+        stringRedisTemplate.opsForSet().add(secretKey, queue.getName());
     }
 
     private void addApiRoute(Queue savedQueue) {
@@ -131,6 +136,7 @@ public class QueueService {
         portManager.releaseSpringPort(queue.getSpringPort());
         portManager.releaseRedisPort(queue.getRedisPort());
         redisRouteTemplate.delete(ROUTE_KEY_PREFIX + queue.getId());
+        stringRedisTemplate.delete(queue.getSecretKey()); // 닫힌 큐의 secretKey 는 더 이상 통과되지 않아야 한다
         this.refreshRoutes();
         kafkaService.startQueueCommand(queue.getName());
         return new CloseQueueResponse(queue.getId(), queue.getExpirationTime());
@@ -163,6 +169,16 @@ public class QueueService {
     }
 
     public Boolean validateSecretKeyAndQueueName(String secretKey, String queueName) {
-        return Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(secretKey, queueName));
+        if (secretKey == null || secretKey.isBlank() || queueName == null || queueName.isBlank()) {
+            return false;
+        }
+        try {
+            return Boolean.TRUE.equals(stringRedisTemplate.opsForSet().isMember(secretKey, queueName))
+                    // 이전 버전은 queueName 을 JSON 문자열("\"name\"")로 저장했으므로 기존 큐를 위해 함께 확인
+                    || Boolean.TRUE.equals(stringRedisTemplate.opsForSet().isMember(secretKey, "\"" + queueName + "\""));
+        } catch (Exception e) {
+            log.warn("Failed to validate secret key for queue [{}]: {}", queueName, e.getMessage());
+            return false;
+        }
     }
 }

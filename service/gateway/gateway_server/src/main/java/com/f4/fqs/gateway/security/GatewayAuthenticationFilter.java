@@ -1,0 +1,139 @@
+package com.f4.fqs.gateway.security;
+
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.WebFilter;
+import org.springframework.web.server.WebFilterChain;
+import reactor.core.publisher.Mono;
+
+import javax.crypto.SecretKey;
+import java.util.Base64;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 게이트웨이 인증 필터.
+ *
+ * <ul>
+ *   <li>큐 데이터 API(/{queueName}/queue/{add|consume|ranks}) 는 {@value #SECRET_KEY_HEADER} 헤더로만 인증하며,
+ *       secretKey 가 경로의 queueName 에 실제로 발급된 키인지까지 확인한다.</li>
+ *   <li>그 외 API 는 Bearer JWT 로 인증하고, 검증된 사용자 정보를 X-User-Id / X-User-Roles 로 전달한다.</li>
+ *   <li>클라이언트가 내부용 헤더를 위조해 보내지 못하도록 요청마다 먼저 제거한다.</li>
+ *   <li>JWT 서명 키는 어떤 경우에도 하위 서비스로 전달하지 않는다.</li>
+ * </ul>
+ */
+@Slf4j
+public class GatewayAuthenticationFilter implements WebFilter {
+
+    public static final String SECRET_KEY_HEADER = "X-Secret-Key";
+    public static final String USER_ID_HEADER = "X-User-Id";
+    public static final String USER_ROLES_HEADER = "X-User-Roles";
+
+    /** 예전 버전 게이트웨이가 JWT 서명 키를 실어 보내던 헤더. 외부에서 들어와도 제거한다. */
+    private static final String LEGACY_INTERNAL_SECRET_HEADER = "X-SecretKey";
+
+    private static final List<String> INTERNAL_HEADERS =
+            List.of(USER_ID_HEADER, USER_ROLES_HEADER, LEGACY_INTERNAL_SECRET_HEADER);
+
+    private static final Pattern QUEUE_DATA_PATH = Pattern.compile("^/([^/]+)/queue/(add|consume|ranks)$");
+
+    private final List<String> whiteList;
+    private final SecretKey jwtSigningKey;
+    private final QueueSecretKeyValidator secretKeyValidator;
+
+    public GatewayAuthenticationFilter(List<String> whiteList,
+                                       String base64JwtSecret,
+                                       QueueSecretKeyValidator secretKeyValidator) {
+        this.whiteList = List.copyOf(whiteList);
+        this.jwtSigningKey = Keys.hmacShaKeyFor(Base64.getDecoder().decode(base64JwtSecret));
+        this.secretKeyValidator = secretKeyValidator;
+    }
+
+    @Override
+    public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
+        ServerWebExchange sanitized = mutate(exchange, builder ->
+                builder.headers(h -> INTERNAL_HEADERS.forEach(h::remove)));
+
+        String path = sanitized.getRequest().getURI().getPath();
+
+        if (whiteList.contains(path)) {
+            return chain.filter(sanitized);
+        }
+
+        Matcher queuePath = QUEUE_DATA_PATH.matcher(path);
+        if (queuePath.matches()) {
+            return authenticateBySecretKey(sanitized, chain, queuePath.group(1));
+        }
+
+        return authenticateByJwt(sanitized, chain);
+    }
+
+    private Mono<Void> authenticateBySecretKey(ServerWebExchange exchange, WebFilterChain chain, String queueName) {
+        String secretKey = exchange.getRequest().getHeaders().getFirst(SECRET_KEY_HEADER);
+
+        if (secretKey == null || secretKey.isBlank()) {
+            return reject(exchange, HttpStatus.UNAUTHORIZED);
+        }
+
+        return secretKeyValidator.isAuthorized(secretKey, queueName)
+                .defaultIfEmpty(false)
+                .flatMap(authorized -> {
+                    if (!authorized) {
+                        log.info("Rejected queue request: secret key does not belong to queue [{}]", queueName);
+                        return reject(exchange, HttpStatus.FORBIDDEN);
+                    }
+                    // 큐 서버는 secretKey 가 필요 없으므로 고객 키를 내부로 흘려보내지 않는다.
+                    return chain.filter(mutate(exchange, b -> b.headers(h -> h.remove(SECRET_KEY_HEADER))));
+                });
+    }
+
+    private Mono<Void> authenticateByJwt(ServerWebExchange exchange, WebFilterChain chain) {
+        String authHeader = exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
+
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+            return reject(exchange, HttpStatus.FORBIDDEN);
+        }
+
+        Claims claims;
+        try {
+            claims = Jwts.parser()
+                    .verifyWith(jwtSigningKey)
+                    .build()
+                    .parseSignedClaims(authHeader.substring(7))
+                    .getPayload();
+        } catch (JwtException | IllegalArgumentException e) {
+            log.info("JWT validation failed: {}", e.getMessage());
+            return reject(exchange, HttpStatus.UNAUTHORIZED);
+        }
+
+        Object id = claims.get("id");
+        Object role = claims.get("role");
+        if (id == null || role == null) {
+            return reject(exchange, HttpStatus.UNAUTHORIZED);
+        }
+
+        return chain.filter(mutate(exchange, b -> b
+                .header(USER_ID_HEADER, id.toString())
+                .header(USER_ROLES_HEADER, role.toString())));
+    }
+
+    private static Mono<Void> reject(ServerWebExchange exchange, HttpStatus status) {
+        exchange.getResponse().setStatusCode(status);
+        return exchange.getResponse().setComplete();
+    }
+
+    private static ServerWebExchange mutate(ServerWebExchange exchange,
+                                            java.util.function.Consumer<ServerHttpRequest.Builder> customizer) {
+        ServerHttpRequest.Builder builder = exchange.getRequest().mutate();
+        customizer.accept(builder);
+        return exchange.mutate().request(builder.build()).build();
+    }
+}

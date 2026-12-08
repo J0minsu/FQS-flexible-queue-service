@@ -4,8 +4,8 @@ import com.f4.fqs.commons.domain.exception.BusinessException;
 import com.f4.fqs.queue.presentation.exception.QueueErrorCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.Range;
 import org.springframework.data.redis.core.ReactiveRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
@@ -33,23 +33,19 @@ public class RedisService {
 
     }
 
+    /**
+     * 대기열 앞에서부터 최대 size 명을 꺼낸다.
+     * <p>
+     * ZPOPMIN 은 "조회 + 삭제"를 Redis 안에서 한 번에 처리하는 원자적 명령이라,
+     * 여러 요청(또는 여러 서버 인스턴스)이 동시에 consume 해도 같은 사용자가 두 번 반환되지 않는다.
+     * (이전 구현은 ZRANGE 후 ZREMRANGEBYRANK 를 따로 호출해서, 그 사이에 다른 요청이 끼어들면 중복/유실이 생겼다.)
+     */
     public Mono<List<String>> consume(int size) {
 
-        Range<Long> range = Range.from(Range.Bound.inclusive(0L))
-                .to(Range.Bound.inclusive((long) size - 1));
-
-        return Objects.requireNonNull(
-                    reactiveRedisTemplate.opsForZSet().range(
-                            QUEUE_NAME,
-                            range
-                    )
-               )
-               .collectList()
-               .flatMap(resultA ->
-                    reactiveRedisTemplate.opsForZSet()
-                            .removeRange(QUEUE_NAME, range)
-                            .then(Mono.just(resultA))
-                );
+        return reactiveRedisTemplate.opsForZSet()
+                .popMin(QUEUE_NAME, size)
+                .map(ZSetOperations.TypedTuple::getValue)
+                .collectList();
 
     }
 

@@ -73,7 +73,10 @@ public class KafkaStreamsConfig {
                     kafkaAdmin.createOrModifyTopics(new NewTopic(v.serviceName(), 1, (short) 1));
                     topics.add(v.serviceName());
                 }
-                executor.divideEvent(v.serviceName(), v).subscribe();
+                // 실패는 EventSourcingExecutor 에서 로그로 남긴다. 여기서 에러 핸들러를 달아
+                // Reactor 의 onErrorDropped 경고로 새지 않게 한다.
+                executor.divideEvent(v.serviceName(), v)
+                        .subscribe(null, e -> { });
             }
         );
 
