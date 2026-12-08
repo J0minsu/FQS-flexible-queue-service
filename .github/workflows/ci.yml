@@ -1,0 +1,63 @@
+# PR 과 main 푸시마다 전체 모듈을 컴파일하고 테스트를 돌려요.
+# - Redis 는 서비스 컨테이너로 띄워서 Redis 를 쓰는 테스트가 건너뛰지 않고 실제로 돌게 해요.
+# - Kafka 테스트는 spring-kafka-test 의 EmbeddedKafka(JVM 안의 브로커)를 써서 별도 설정이 필요 없어요.
+# - @Tag("integration") 이 붙은 테스트는 여기서 돌리지 않아요. (Eureka, DB, 실제 Kafka 가 필요한 것들)
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# 같은 PR 에 새 커밋이 오면 이전 실행은 취소해요.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Gradle 의존성/빌드 캐시를 알아서 저장하고 복원해 줘요.
+      # 래퍼(gradle-wrapper.jar)가 위조되지 않았는지도 검사해요.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Compile and test
+        run: ./gradlew check --continue
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/test/
+            **/build/test-results/test/*.xml
+          retention-days: 7
