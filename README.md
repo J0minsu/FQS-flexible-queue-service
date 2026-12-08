@@ -84,7 +84,7 @@ GET   /api/queue                  # 내 큐 목록 (queueId, name, status, tier,
 PATCH /api/queue/{queueId}/close  # 큐 닫기. 이후 secretKey 는 바로 거절돼요
 ```
 
-큐 상태는 `ACTIVE → ENDED`로 바뀌어요. 예약 기능이 붙으면 `RESERVED → ACTIVE → CLOSING → ENDED`가 돼요.
+바로 만든 큐는 `ACTIVE → ENDED`로 바뀌어요. 예약으로 만든 큐는 스케줄러(15초마다)가 시각에 맞춰 `RESERVED → ACTIVE`(시작) `→ CLOSING`(입장 마감, 새 진입만 막음) `→ ENDED`(종료, 연장 없음)로 옮겨요.
 
 #### 공유 티어 예약 (관리자)
 
