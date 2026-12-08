@@ -31,14 +31,13 @@ spring:
           uri: lb://queue-manage-service
           predicates:
             - Path=/api/queue/**
-      discovery:
-        locator:
-          enabled: true
+      # discovery locator 는 켜지 않아요. 켜면 Eureka 에 등록된 모든 서비스가 /SERVICE-ID/** 로
+      # 자동 노출돼서, 정적 라우트와 auth 의 권한 검사를 건너뛰고 user-service 내부 API 를 부를 수 있어요.
 
 service:
   jwt:
-#    secret-key: "WnN3Q2FjQzRrNFl0V1d1TWp0RE5Xemw2RkE0WVYzS2VsR2xpUVF6M0x6dFNXbnc="
-    secret-key: "401b09eab3c013d4ca54922bb802bec8fd5318192b0a75f201d8b3727429080fb337591abd3e44453b954555b7a0812e1081c39b740293f765eae731f5a65ed1"
+    # 서명 키는 커밋하지 않아요. 환경변수 JWT_SECRET_KEY 로 주입해요 (.env.example 참고)
+    secret-key: ${JWT_SECRET_KEY}
 
 eureka:
   client:
