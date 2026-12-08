@@ -2,6 +2,8 @@ package com.f4.fqs.user.model;
 
 import jakarta.annotation.Nullable;
 import jakarta.persistence.Column;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -34,13 +36,14 @@ public class IAMUser {
     @Column(name = "name",nullable = false)
     private String name;
     
-    @Column(name = "email",nullable = false)
+    @Column(name = "email", nullable = false, unique = true)
     private String email;
 
     @Column(name = "password",nullable = false)
     private String password;
 
-    @Column(name = "role")
+    @Enumerated(EnumType.STRING)
+    @Column(name = "role", length = 20)
     private UserRoleEnum role;
 
     @Builder
