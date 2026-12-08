@@ -8,7 +8,7 @@ ext {
 }
 
 dependencies {
-	implementation project(':service:gateway:gateway_domain')
+	implementation project(':common:domain')
 
 	// Swagger
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.0.2'

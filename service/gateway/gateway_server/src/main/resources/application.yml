@@ -19,18 +19,16 @@ spring:
           uri: lb://auth-service
           predicates:
             - Path=/auth/**
-        - id: user-service
-          uri: lb://user-service
-          predicates:
-            - Path=/api/user/**
-        - id: temporary-queue
-          uri: lb://temporary-queue
-          predicates:
-            - Path=/temporary-queue/queue/**
         - id: queue-manage-service
           uri: lb://queue-manage-service
           predicates:
             - Path=/api/queue/**
+        # 큐 데이터 API. 모든 큐가 이 라우트 하나를 써요 (큐마다 라우트를 만들지 않아요).
+        # 인증 필터가 secretKey 로 queueId 를 확인하고, 전용 티어 큐면 DedicatedQueueRoutingFilter 가 목적지를 바꿔요.
+        - id: queue-service
+          uri: lb://queue-service
+          predicates:
+            - Path=/*/queue/**
       # discovery locator 는 켜지 않아요. 켜면 Eureka 에 등록된 모든 서비스가 /SERVICE-ID/** 로
       # 자동 노출돼서, 정적 라우트와 auth 의 권한 검사를 건너뛰고 user-service 내부 API 를 부를 수 있어요.
 

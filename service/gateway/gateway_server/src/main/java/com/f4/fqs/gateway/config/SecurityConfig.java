@@ -1,7 +1,7 @@
 package com.f4.fqs.gateway.config;
 
 import com.f4.fqs.gateway.security.GatewayAuthenticationFilter;
-import com.f4.fqs.gateway.security.QueueSecretKeyValidator;
+import com.f4.fqs.gateway.security.QueueAccessResolver;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,19 +20,17 @@ public class SecurityConfig {
             "/auth/signup", //회원가입
             "/auth/login/root", //로그인
             "/auth/login/iam", //로그인
-            "/routes/refresh-routes", //route 갱신
-            "/api/queue/validate",// 큐 유효성 검사 API endpoint
             "/actuator/health"
     );
 
     @Bean
     public SecurityWebFilterChain securityFilterChain(ServerHttpSecurity http,
                                                       @Value("${service.jwt.secret-key}") String jwtSecretKey,
-                                                      QueueSecretKeyValidator queueSecretKeyValidator) {
+                                                      QueueAccessResolver queueAccessResolver) {
         http
                 .csrf(ServerHttpSecurity.CsrfSpec::disable) // csrf 비활성화
                 .addFilterAt(
-                        new GatewayAuthenticationFilter(WHITE_LIST, jwtSecretKey, queueSecretKeyValidator),
+                        new GatewayAuthenticationFilter(WHITE_LIST, jwtSecretKey, queueAccessResolver),
                         SecurityWebFiltersOrder.HTTP_BASIC);
 
         return http.build();
