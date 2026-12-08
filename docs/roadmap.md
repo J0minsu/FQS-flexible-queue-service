@@ -2,6 +2,8 @@
 
 > 최종 수정: 2026-12-08
 >
+> **안내:** 이 초안은 기능 분석 전에 쓴 거예요. 지금은 [backlog.md](./backlog.md)에서 전체 작업 목록과 우선순위를 먼저 정하고 있고, 확정되면 이 문서를 단계별 계획으로 다시 써요.
+>
 > 설계의 "무엇을, 왜"는 [architecture.md](./ideation/architecture.md)와 [provisioning.md](./ideation/provisioning.md)에 있어요. 이 문서는 **"어떤 순서로"** 만 다뤄요.
 > 단계가 끝나면 체크하고, 순서나 범위가 바뀌면 아래 [변경 기록](#변경-기록)에 한 줄 남겨요.
 
