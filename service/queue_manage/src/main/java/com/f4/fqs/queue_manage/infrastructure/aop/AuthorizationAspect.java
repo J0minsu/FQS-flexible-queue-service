@@ -6,6 +6,8 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import static com.f4.fqs.queue_manage.presentation.exception.QueueErrorCode.NOT_AUTHORIZATION;
 
@@ -13,16 +15,26 @@ import static com.f4.fqs.queue_manage.presentation.exception.QueueErrorCode.NOT_
 @Component
 public class AuthorizationAspect {
 
-    @Around("@annotation(authorizationRequired) && args(.., httpRequest)")
-    public Object checkAuthorization(ProceedingJoinPoint joinPoint, AuthorizationRequired authorizationRequired, HttpServletRequest httpRequest) throws Throwable {
-        String rolesHeader = httpRequest.getHeader("X-User-Roles");
+    /**
+     * 요청 헤더는 메서드 인자가 아니라 현재 요청 컨텍스트에서 읽어요.
+     * 예전에는 포인트컷이 args(.., httpRequest) 라서 HttpServletRequest 를 마지막 인자로 받지 않는
+     * 메서드(closeQueue)에는 애노테이션을 붙여도 검사가 걸리지 않았어요.
+     */
+    @Around("@annotation(authorizationRequired)")
+    public Object checkAuthorization(ProceedingJoinPoint joinPoint, AuthorizationRequired authorizationRequired) throws Throwable {
+        String rolesHeader = currentRequest() == null ? null : currentRequest().getHeader("X-User-Roles");
 
-        // 권한 검증 로직
         if (!hasRequiredRole(rolesHeader, authorizationRequired.value())) {
             throw new BusinessException(NOT_AUTHORIZATION);
         }
 
         return joinPoint.proceed();
+    }
+
+    private HttpServletRequest currentRequest() {
+        return RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+                ? attributes.getRequest()
+                : null;
     }
 
     private boolean hasRequiredRole(String rolesHeader, String[] requiredRoles) {
