@@ -3,7 +3,8 @@ server:
 
 payment:
   kakao:
-    amdin_key : DEV60ED4CBDDBBE2702ABD398DA536FB719711A3
+    # 카카오페이 어드민 키는 커밋하지 않아요. 환경변수 KAKAO_ADMIN_KEY 로 주입해요
+    amdin_key: ${KAKAO_ADMIN_KEY}
 
 
 spring:

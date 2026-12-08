@@ -1,5 +1,7 @@
 package com.f4.fqs.queue.redis.service;
 
+import com.f4.fqs.commons.domain.exception.BusinessException;
+import com.f4.fqs.queue.presentation.exception.QueueErrorCode;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +21,7 @@ import java.util.stream.IntStream;
 
 import static com.f4.fqs.commons.domain.util.CommonConstraints.QUEUE_NAME;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -73,6 +76,24 @@ class RedisServiceConsumeTest {
         assertThat(first).containsExactly(users.get(0).toString(), users.get(1).toString());
         assertThat(rest).containsExactly(users.get(2).toString(), users.get(3).toString(), users.get(4).toString());
         assertThat(redis.opsForZSet().size(QUEUE_NAME).block()).isZero();
+    }
+
+    @Test
+    void 대기열에_있는_사용자의_순번은_0부터_센다() {
+        redis.opsForZSet().add(QUEUE_NAME, "first", 1).block();
+        redis.opsForZSet().add(QUEUE_NAME, "second", 2).block();
+
+        assertThat(redisService.getMyRank("second").block()).isEqualTo(1L);
+    }
+
+    @Test
+    void 대기열에_없는_사용자의_순번_조회는_QUEUE_001_에러() {
+        redis.opsForZSet().add(QUEUE_NAME, "someone", 1).block();
+
+        assertThatThrownBy(() -> redisService.getMyRank("not-in-queue").block())
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(QueueErrorCode.NOT_EXIST_WAITING_INFO);
     }
 
     @Test

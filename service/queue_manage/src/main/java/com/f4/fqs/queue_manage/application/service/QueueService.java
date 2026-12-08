@@ -138,7 +138,7 @@ public class QueueService {
         redisRouteTemplate.delete(ROUTE_KEY_PREFIX + queue.getId());
         stringRedisTemplate.delete(queue.getSecretKey()); // 닫힌 큐의 secretKey 는 더 이상 통과되지 않아야 한다
         this.refreshRoutes();
-        kafkaService.startQueueCommand(queue.getName());
+        kafkaService.endQueueCommand(queue.getName());
         return new CloseQueueResponse(queue.getId(), queue.getExpirationTime());
     }
 

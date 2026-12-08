@@ -70,6 +70,8 @@ services:
 
   gateway:
     image: kwforu/gateway_server:latest
+    environment:
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY 가 필요해요. dev/.env 를 만들어 주세요 (.env.example 참고)}
     ports:
       - "19091:19091"
     depends_on:
@@ -80,6 +82,8 @@ services:
 
   auth:
     image: kwforu/auth:latest
+    environment:
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY 가 필요해요. dev/.env 를 만들어 주세요 (.env.example 참고)}
     ports:
       - "19092:19092"
     depends_on:
