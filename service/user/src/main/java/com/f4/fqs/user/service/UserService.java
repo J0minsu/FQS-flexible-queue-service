@@ -53,10 +53,10 @@ public class UserService {
     public RootUserDto login(LogInRequestDto requestDto) {
 
         RootUser rootUser = userRepository.findByEmail(requestDto.getEmail())
-                .orElseThrow(() -> new BusinessException(EMAIL_NOT_REGISTERED));
+                .orElseThrow(() -> new BusinessException(INVALID_CREDENTIALS));
 
         if (!passwordEncoder.matches(requestDto.getPassword(), rootUser.getPassword())) {
-            throw new BusinessException(INCORRECT_PASSWORD);
+            throw new BusinessException(INVALID_CREDENTIALS);
         }
 
         return RootUserDto.toResponse(rootUser);
@@ -66,10 +66,10 @@ public class UserService {
     public IAMUserDto login(LogInIAMRequestDto requestDto) {
 
         IAMUser iamUser = iamRepository.findByEmail(requestDto.getEmail())
-                .orElseThrow(() -> new BusinessException(EMAIL_NOT_REGISTERED));
+                .orElseThrow(() -> new BusinessException(INVALID_CREDENTIALS));
 
         if (!passwordEncoder.matches(requestDto.getPassword(), iamUser.getPassword())) {
-            throw new BusinessException(INCORRECT_PASSWORD);
+            throw new BusinessException(INVALID_CREDENTIALS);
         }
 
         return IAMUserDto.toResponse(iamUser);
@@ -84,7 +84,8 @@ public class UserService {
         }
 
         String encodedPassword = passwordEncoder.encode(request.getPassword());
-        RootUser rootUser = userRepository.findById(request.getGroupId()).get();
+        RootUser rootUser = userRepository.findById(request.getGroupId())
+                .orElseThrow(() -> new BusinessException(GROUP_NOT_FOUND));
 
         IAMUser iamUser = IAMUser
                 .builder()

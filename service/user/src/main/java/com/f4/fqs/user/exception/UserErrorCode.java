@@ -16,9 +16,10 @@ public enum UserErrorCode implements ErrorCode {
     NOT_AUTHORIZATION(403, "SECURITY_001", "권한이 없습니다. - user"),
 
     //User
-    EMAIL_ALREADY_EXISTS(400, "USER_001","이미존재하는 이메일입니다. - user"),
-    EMAIL_NOT_REGISTERED(404, "USER_002","등록되지 않은 이메일입니다. - user"),
-    INCORRECT_PASSWORD(400, "USER_002","잘못된 비밀번호입니다. - user");
+    EMAIL_ALREADY_EXISTS(409, "USER_001", "이미 가입된 이메일입니다."),
+    // 이메일이 없는 경우와 비밀번호가 틀린 경우를 같은 응답으로 줘요. 다르게 주면 가입된 이메일을 알아낼 수 있어요.
+    INVALID_CREDENTIALS(401, "USER_002", "이메일 또는 비밀번호가 올바르지 않습니다."),
+    GROUP_NOT_FOUND(404, "USER_003", "존재하지 않는 그룹입니다.");
 
 
     private final int status;

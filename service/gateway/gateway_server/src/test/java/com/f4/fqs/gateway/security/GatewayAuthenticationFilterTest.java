@@ -69,10 +69,12 @@ class GatewayAuthenticationFilterTest {
 
     @Test
     void 다른_고객의_큐를_내_secretKey로_호출하면_403() {
-        ServerWebExchange exchange = run(MockServerHttpRequest.post("/11/queue/consume").header("X-Secret-Key", KEY_A));
+        MockServerWebExchange exchange = (MockServerWebExchange) run(MockServerHttpRequest.post("/11/queue/consume").header("X-Secret-Key", KEY_A));
 
         assertThat(forwarded.get()).isNull();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(exchange.getResponse().getHeaders().getContentType()).hasToString("application/json");
+        assertThat(exchange.getResponse().getBodyAsString().block()).contains("GATEWAY_002");
     }
 
     @Test
@@ -189,11 +191,13 @@ class GatewayAuthenticationFilterTest {
     }
 
     @Test
-    void 인증정보가_없으면_403() {
-        ServerWebExchange exchange = run(MockServerHttpRequest.get("/api/queue"));
+    void 인증정보가_없으면_401과_원인을_담은_본문() {
+        MockServerWebExchange exchange = (MockServerWebExchange) run(MockServerHttpRequest.get("/api/queue"));
 
         assertThat(forwarded.get()).isNull();
-        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getBodyAsString().block())
+                .contains("\"success\":\"false\"", "GATEWAY_003");
     }
 
     private static String token(Long id, Long tenantId, String role) {
