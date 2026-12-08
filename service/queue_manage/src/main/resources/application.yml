@@ -43,6 +43,11 @@ eureka:
       defaultZone: http://localhost:19090/eureka/
 
 fqs:
+  reservation:
+    # 공유 티어 전체 용량(단위). 1 단위 = 초당 입장 15명 + 동시 대기 7,500명. 20 단위 = 초당 300명, 동시 15만 명
+    capacity-units: 20
+    # 고객 한 명이 같은 시간대에 잡을 수 있는 비율 (20 단위면 6 단위)
+    tenant-share: 0.3
   queue:
     # 끝난 큐의 대기열 키(queue:{id}:*)를 Redis 에 남겨 둘 시간
     ended-retention: 1h
