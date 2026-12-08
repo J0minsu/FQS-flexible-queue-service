@@ -103,9 +103,22 @@ services:
     depends_on:
       - eureka
       - loki
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./entrypoint.sh:/entrypoint.sh
+    networks:
+      - ec2-user_fqs_network
+
+  # 공유 티어 큐 서버 풀. 큐마다 컨테이너를 띄우지 않고, 무상태 서버 여러 대가 모든 큐를 처리해요.
+  # 포트를 호스트에 열지 않아요. 게이트웨이가 Eureka(lb://queue-service)로 찾아서 보내요.
+  queue:
+    image: kwforu/queue:latest
+    environment:
+      REDIS_HOST: redis
+    deploy:
+      replicas: 2
+    depends_on:
+      - eureka
+      - redis
+      - kafka
+      - loki
     networks:
       - ec2-user_fqs_network
 

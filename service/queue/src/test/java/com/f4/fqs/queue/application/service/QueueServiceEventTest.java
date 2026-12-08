@@ -7,7 +7,8 @@ import com.f4.fqs.commons.reactive_kafka.kafka.producer.ProducerService;
 import com.f4.fqs.queue.redis.service.RedisService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
+import com.f4.fqs.commons.domain.exception.BusinessException;
+import com.f4.fqs.queue.presentation.exception.QueueErrorCode;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
@@ -16,8 +17,10 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -34,28 +37,45 @@ class QueueServiceEventTest {
         ProducerService producer = (topic, message) -> Mono.delay(Duration.ofMillis(published.size() % 2 == 0 ? 50 : 1))
                 .doOnSubscribe(s -> published.add(message))
                 .then();
-        queueService = new QueueService(redisService, new EventSourcingExecutor(producer, Duration.ofSeconds(1)));
-        ReflectionTestUtils.setField(queueService, "SERVICE_NAME", "queue-a");
+        queueService = new QueueService(redisService, new EventSourcingExecutor(producer, Duration.ofSeconds(1)), 1000);
     }
 
     @Test
     void 대기열에_들어가면_ADD_QUEUE_이벤트가_발행된다() {
-        when(redisService.lineUp(any())).thenReturn(Mono.just(true));
+        when(redisService.lineUp(eq(42L), any())).thenReturn(Mono.just(1L));
 
-        String userId = queueService.createUserIdAndAddOnQueue().block();
+        String userId = queueService.createUserIdAndAddOnQueue(42L).block();
 
         assertThat(published).hasSize(1);
         assertThat(published.get(0).eventType()).isEqualTo(EventType.ADD_QUEUE);
         assertThat(published.get(0).userId().toString()).isEqualTo(userId);
-        assertThat(published.get(0).serviceName()).isEqualTo("queue-a");
+        assertThat(published.get(0).serviceName()).isEqualTo("42");
+    }
+
+    @Test
+    void 진입이_거절되면_이벤트를_발행하지_않는다() {
+        when(redisService.lineUp(eq(42L), any()))
+                .thenReturn(Mono.error(new BusinessException(QueueErrorCode.QUEUE_FULL)));
+
+        assertThatThrownBy(() -> queueService.createUserIdAndAddOnQueue(42L).block())
+                .isInstanceOf(BusinessException.class);
+        assertThat(published).isEmpty();
+    }
+
+    @Test
+    void 한_번에_꺼낼_수_있는_인원을_넘으면_거절한다() {
+        assertThatThrownBy(() -> queueService.consume(42L, 1001).block())
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(QueueErrorCode.CONSUME_SIZE_TOO_LARGE);
     }
 
     @Test
     void 꺼낸_사용자마다_CONSUME_QUEUE_이벤트가_발행되고_응답은_대기열_순서를_유지한다() {
         List<String> users = List.of(UUID.randomUUID().toString(), UUID.randomUUID().toString(), UUID.randomUUID().toString());
-        when(redisService.consume(anyInt())).thenReturn(Mono.just(users));
+        when(redisService.consume(eq(42L), anyInt())).thenReturn(Mono.just(users));
 
-        List<String> result = queueService.consume(3).block();
+        List<String> result = queueService.consume(42L, 3).block();
 
         assertThat(result).containsExactlyElementsOf(users);
         assertThat(published).hasSize(3)

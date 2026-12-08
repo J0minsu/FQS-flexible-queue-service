@@ -1,5 +1,6 @@
 package com.f4.fqs.gateway.security;
 
+import com.f4.fqs.commons.domain.queue.QueueTier;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,9 +28,11 @@ class GatewayAuthenticationFilterTest {
 
     private static final String KEY_A = "secret-of-queue-a";
 
-    /** queue-a 에는 KEY_A 만 유효하다. */
-    private final QueueSecretKeyValidator validator =
-            (secretKey, queueName) -> Mono.just(KEY_A.equals(secretKey) && "queue-a".equals(queueName));
+    /** 큐 10 에는 KEY_A 만 유효하다. 큐 10 은 tenant 7 의 큐다. */
+    private final QueueAccessResolver resolver = (secretKey, queueId) ->
+            KEY_A.equals(secretKey) && queueId == 10L
+                    ? Mono.just(new QueueAccess(10L, "7", QueueTier.SHARED, ""))
+                    : Mono.empty();
 
     private GatewayAuthenticationFilter filter;
     private AtomicReference<ServerHttpRequest> forwarded;
@@ -37,7 +40,7 @@ class GatewayAuthenticationFilterTest {
 
     @BeforeEach
     void setUp() {
-        filter = new GatewayAuthenticationFilter(List.of("/auth/login/root"), JWT_SECRET, validator);
+        filter = new GatewayAuthenticationFilter(List.of("/auth/login/root"), JWT_SECRET, resolver);
         forwarded = new AtomicReference<>();
         chain = exchange -> {
             forwarded.set(exchange.getRequest());
@@ -53,9 +56,12 @@ class GatewayAuthenticationFilterTest {
 
     @Test
     void SDK가_보내는_X_Secret_Key_헤더로_자기_큐를_호출하면_통과한다() {
-        run(MockServerHttpRequest.post("/queue-a/queue/add").header("X-Secret-Key", KEY_A));
+        ServerWebExchange exchange = run(MockServerHttpRequest.post("/10/queue/add").header("X-Secret-Key", KEY_A));
 
         assertThat(forwarded.get()).isNotNull();
+        assertThat(forwarded.get().getHeaders().getFirst("X-Queue-Id")).isEqualTo("10");
+        assertThat(forwarded.get().getHeaders().getFirst("X-Tenant-Id")).isEqualTo("7");
+        assertThat((Object) exchange.getAttribute(QueueAccess.EXCHANGE_ATTRIBUTE)).isNotNull();
         // 고객 secretKey 와 JWT 서명 키는 큐 서버로 전달되지 않는다.
         assertThat(forwarded.get().getHeaders().containsKey("X-Secret-Key")).isFalse();
         assertThat(forwarded.get().getHeaders().containsKey("X-SecretKey")).isFalse();
@@ -63,7 +69,7 @@ class GatewayAuthenticationFilterTest {
 
     @Test
     void 다른_고객의_큐를_내_secretKey로_호출하면_403() {
-        ServerWebExchange exchange = run(MockServerHttpRequest.post("/queue-b/queue/consume").header("X-Secret-Key", KEY_A));
+        ServerWebExchange exchange = run(MockServerHttpRequest.post("/11/queue/consume").header("X-Secret-Key", KEY_A));
 
         assertThat(forwarded.get()).isNull();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
@@ -71,7 +77,7 @@ class GatewayAuthenticationFilterTest {
 
     @Test
     void 예전_헤더이름_secretKey는_더이상_인증수단이_아니다() {
-        ServerWebExchange exchange = run(MockServerHttpRequest.get("/queue-a/queue/ranks").header("secretKey", KEY_A));
+        ServerWebExchange exchange = run(MockServerHttpRequest.get("/10/queue/ranks").header("secretKey", KEY_A));
 
         assertThat(forwarded.get()).isNull();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
@@ -79,11 +85,32 @@ class GatewayAuthenticationFilterTest {
 
     @Test
     void 큐_데이터_API는_JWT만으로는_호출할_수_없다() {
-        ServerWebExchange exchange = run(MockServerHttpRequest.post("/queue-b/queue/consume")
+        ServerWebExchange exchange = run(MockServerHttpRequest.post("/11/queue/consume")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token(1L, "ROLE_ROOT")));
 
         assertThat(forwarded.get()).isNull();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void 숫자가_아닌_큐_경로는_JWT가_있어도_큐_서버로_보내지_않는다() {
+        for (String path : List.of("/queue-a/queue/add", "/abc/queue/ranks", "/10/queue/add/", "/10/queue/other")) {
+            forwarded.set(null);
+            ServerWebExchange exchange = run(MockServerHttpRequest.post(path)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token(1L, "ROLE_ROOT")));
+
+            assertThat(forwarded.get()).as(path).isNull();
+            assertThat(exchange.getResponse().getStatusCode()).as(path).isEqualTo(HttpStatus.NOT_FOUND);
+        }
+    }
+
+    @Test
+    void 클라이언트가_위조한_X_Queue_Id는_제거된다() {
+        run(MockServerHttpRequest.get("/api/queue")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token(7L, "ROLE_ROOT"))
+                .header("X-Queue-Id", "999"));
+
+        assertThat(forwarded.get().getHeaders().containsKey("X-Queue-Id")).isFalse();
     }
 
     @Test

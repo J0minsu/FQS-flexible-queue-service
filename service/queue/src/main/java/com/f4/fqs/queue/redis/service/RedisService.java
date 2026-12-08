@@ -2,60 +2,78 @@ package com.f4.fqs.queue.redis.service;
 
 import com.f4.fqs.commons.domain.exception.BusinessException;
 import com.f4.fqs.queue.presentation.exception.QueueErrorCode;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.ReactiveRedisTemplate;
-import org.springframework.data.redis.core.ZSetOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.util.*;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
 
-import static com.f4.fqs.commons.domain.util.CommonConstraints.QUEUE_NAME;
+import static com.f4.fqs.commons.domain.queue.QueueRedisKeys.*;
 
-
+/**
+ * 한 서버가 여러 큐를 처리하는 대기열 저장소. 큐마다 {@code queue:{queueId}:*} 키를 써요.
+ * <p>
+ * 진입, 입장, 순번 조회는 각각 Lua 스크립트 하나로 처리해서 Redis 안에서 원자적으로 끝나요.
+ * 큐 서버가 여러 대여도 같은 사용자가 두 번 입장하거나 상한을 넘어 들어가는 일이 없어요.
+ */
 @Service
-@RequiredArgsConstructor
-@Slf4j
 public class RedisService {
 
-    private final ReactiveRedisTemplate<String, String> reactiveRedisTemplate;
+    private static final RedisScript<Long> ENQUEUE = RedisScript.of(new ClassPathResource("scripts/enqueue.lua"), Long.class);
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static final RedisScript<List<String>> CONSUME = (RedisScript) RedisScript.of(new ClassPathResource("scripts/consume.lua"), List.class);
+    private static final RedisScript<Long> RANK = RedisScript.of(new ClassPathResource("scripts/rank.lua"), Long.class);
 
+    private final ReactiveRedisTemplate<String, String> redis;
+    private final Duration admittedTtl;
 
-    public Mono<Boolean> lineUp(UUID userId) {
+    public RedisService(ReactiveRedisTemplate<String, String> redis,
+                        @Value("${fqs.queue.admitted-ttl:10m}") Duration admittedTtl) {
+        this.redis = redis;
+        this.admittedTtl = admittedTtl;
+    }
 
-        LocalDateTime now = LocalDateTime.now();
-
-        return reactiveRedisTemplate.opsForZSet()
-                .add(QUEUE_NAME, userId.toString(), now.toEpochSecond(ZoneOffset.UTC) + (now.getNano() / 1000000000.0));
-
+    /** @return 발급된 진입 순번 (1부터) */
+    public Mono<Long> lineUp(long queueId, UUID userId) {
+        return redis.execute(ENQUEUE, List.of(meta(queueId), waiting(queueId), seq(queueId)), List.of(userId.toString()))
+                .next()
+                .flatMap(result -> {
+                    if (result > 0) return Mono.just(result);
+                    if (result == -1) return Mono.error(new BusinessException(QueueErrorCode.QUEUE_NOT_FOUND));
+                    if (result == -2) return Mono.error(new BusinessException(QueueErrorCode.QUEUE_NOT_ACCEPTING));
+                    return Mono.error(new BusinessException(QueueErrorCode.QUEUE_FULL));
+                });
     }
 
     /**
-     * 대기열 앞에서부터 최대 size 명을 꺼낸다.
-     * <p>
-     * ZPOPMIN 은 "조회 + 삭제"를 Redis 안에서 한 번에 처리하는 원자적 명령이라,
-     * 여러 요청(또는 여러 서버 인스턴스)이 동시에 consume 해도 같은 사용자가 두 번 반환되지 않는다.
-     * (이전 구현은 ZRANGE 후 ZREMRANGEBYRANK 를 따로 호출해서, 그 사이에 다른 요청이 끼어들면 중복/유실이 생겼다.)
+     * 대기열 앞에서부터 최대 size 명을 꺼내고 입장 완료로 기록해요.
+     * ZPOPMIN 과 기록을 한 스크립트에서 해서, 여러 요청이 동시에 와도 같은 사용자가 두 번 나오지 않아요.
      */
-    public Mono<List<String>> consume(int size) {
-
-        return reactiveRedisTemplate.opsForZSet()
-                .popMin(QUEUE_NAME, size)
-                .map(ZSetOperations.TypedTuple::getValue)
-                .collectList();
-
+    public Mono<List<String>> consume(long queueId, int size) {
+        return redis.execute(CONSUME, List.of(meta(queueId), waiting(queueId), admitted(queueId)),
+                        List.of(String.valueOf(size), String.valueOf(admittedTtl.toMillis())))
+                .next()
+                .flatMap(result -> switch (result.get(0)) {
+                    case "OK" -> Mono.just(List.copyOf(result.subList(1, result.size())));
+                    case "NOT_FOUND" -> Mono.error(new BusinessException(QueueErrorCode.QUEUE_NOT_FOUND));
+                    default -> Mono.error(new BusinessException(QueueErrorCode.QUEUE_NOT_CONSUMABLE));
+                });
     }
 
-    public Mono<Long> getMyRank(String userId) {
-
-        // ZRANK 는 대기열에 없으면 에러가 아니라 빈 결과(nil)를 돌려줘요. 빈 Mono 를 그대로 반환하면
-        // 본문 없는 200 이 나가서, 대기열에 없는 사용자도 에러 코드로 알려 줘요.
-        return reactiveRedisTemplate.opsForZSet().rank(QUEUE_NAME, userId)
-                .switchIfEmpty(Mono.error(() -> new BusinessException(QueueErrorCode.NOT_EXIST_WAITING_INFO)));
-
+    /** @return 0 부터 시작하는 순번 */
+    public Mono<Long> getMyRank(long queueId, String userId) {
+        return redis.execute(RANK, List.of(meta(queueId), waiting(queueId), admitted(queueId)), List.of(userId))
+                .next()
+                .flatMap(result -> {
+                    if (result >= 0) return Mono.just(result);
+                    if (result == -2) return Mono.error(new BusinessException(QueueErrorCode.ALREADY_ADMITTED));
+                    if (result == -3) return Mono.error(new BusinessException(QueueErrorCode.QUEUE_NOT_FOUND));
+                    return Mono.error(new BusinessException(QueueErrorCode.NOT_EXIST_WAITING_INFO));
+                });
     }
-
 }

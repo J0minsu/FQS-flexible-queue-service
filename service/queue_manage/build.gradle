@@ -11,7 +11,6 @@ dependencies {
     implementation project(':common:domain')
     implementation project(':common:kafka_common')
     implementation project(':common:kafka')
-    implementation project(':service:gateway:gateway_domain')
 
     implementation 'com.github.loki4j:loki-logback-appender:1.5.1' // Loki
 
