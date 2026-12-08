@@ -34,15 +34,14 @@ FQS(Flexible Queue Service)는 티켓팅 같은 대규모 트래픽용 **대기�
 | 모듈 | 역할 | 스택 | 포트 |
 | --- | --- | --- | --- |
 | `service:eureka` | 서비스 디스커버리 | Eureka Server | 19090 |
-| `service:gateway:gateway_server` | 진입점. JWT(관리 API) / `X-Secret-Key`(큐 데이터 API) 인증, 라우팅 | Spring Cloud Gateway (WebFlux), Redis | 19091 |
-| `service:gateway:gateway_domain` | 게이트웨이와 queue_manage가 공유하는 타입 | 라이브러리 | - |
+| `service:gateway:gateway_server` | 진입점. JWT(관리 API) / `X-Secret-Key`(큐 데이터 API, `secret:{sha256}` 조회) 인증, 라우팅 (큐 데이터는 정적 라우트 하나 + 전용 티어 필터) | Spring Cloud Gateway (WebFlux), Redis | 19091 |
 | `service:auth` | 가입, 로그인, JWT 발급 | Spring MVC, Security | 19092 |
 | `service:user` | 루트/IAM 사용자 | Spring MVC, JPA | 19093 |
-| `service:queue_manage` | 큐 생성/삭제/조회, secretKey 발급, (지금은) 큐 서버 컨테이너 기동 | Spring MVC, JPA, Redis | 19095 |
-| `service:queue` | 큐 서버. 줄 서기, 순번 조회, 입장(consume) | WebFlux, Reactive Redis | 19096 |
+| `service:queue_manage` | 큐 생성/닫기/조회, secretKey 발급(해시만 저장), Redis에 큐 메타 등록 | Spring MVC, JPA, Redis | 19095 |
+| `service:queue` | 무상태 큐 서버. 모든 큐를 `queue:{queueId}:*` 키로 처리. 줄 서기, 순번 조회, 입장(consume) (Lua 스크립트) | WebFlux, Reactive Redis | 19096 |
 | `service:event_store` | Kafka 이벤트 소비, 저장, 재발행 | WebFlux, Reactive MongoDB, Kafka Streams | 19098 |
 | `service:payment` | 결제 (docker-compose에 포함되지 않음) | Spring MVC, JPA | 19097 |
-| `common:domain` | 공통 응답, 예외, 유틸 | 라이브러리 | - |
+| `common:domain` | 공통 응답, 예외, 유틸, 큐 Redis 키 규칙(`QueueRedisKeys`), `QueueStatus`, `QueueTier` | 라이브러리 | - |
 | `common:kafka_common` | Kafka 메시지 타입 (`QueueCommand`, `EventType`) | 라이브러리 | - |
 | `common:kafka` / `common:reactive_kafka` | Kafka 프로듀서 (블로킹 / 리액티브) | 라이브러리 | - |
 
@@ -64,7 +63,7 @@ FQS(Flexible Queue Service)는 티켓팅 같은 대규모 트래픽용 **대기�
 
 - **설계를 바꾸는 결정은 코드보다 결정 로그에 먼저 적어요.** 로드맵 순서가 바뀌면 roadmap.md의 변경 기록에도 한 줄.
 - **시크릿을 커밋하지 않아요.** 키, 비밀번호, 토큰은 yml에 `${ENV_VAR}` 자리만 두고 값은 환경변수로. `.env`는 커밋 금지.
-- **셸 명령 문자열을 조립하지 않아요.** 외부 입력이 들어가는 `bash -c`/`Runtime.exec`는 금지 (현재 `DockerCommands`는 1단계에서 제거 대상).
+- **셸 명령 문자열을 조립하지 않아요.** 외부 입력이 들어가는 `bash -c`/`Runtime.exec`는 금지.
 - **리액티브 코드에서 `block()`을 쓰지 않아요.** `Mono`/`Flux`를 만들었으면 반환하거나 체인에 연결해요. 버려진 `Mono`는 실행되지 않아요 (실제로 Kafka 이벤트가 하나도 안 나가던 버그의 원인).
 - **Redis에서 "읽고 지우기"는 원자적으로** (`ZPOPMIN`, Lua 스크립트, 트랜잭션). 따로 두 번 호출하면 동시 요청에서 중복이 생겨요.
 - **테스트:** 새 로직에는 단언이 있는 테스트를 같이 넣어요. 외부 인프라(Eureka, DB, 실제 Kafka)가 필요한 테스트는 `@Tag("integration")`을 붙여 기본 실행에서 빼요. 단언 없는 실험용 테스트는 커밋하지 않아요.
@@ -74,6 +73,7 @@ FQS(Flexible Queue Service)는 티켓팅 같은 대규모 트래픽용 **대기�
 
 ## 알려진 함정
 
-- `service:queue`의 `spring.application.name`은 `${SERVICE_NAME}` 환경변수예요. 지금 구조에서는 큐 하나 = 서버 하나라서 그래요 (1단계에서 바뀌어요).
-- docker-compose의 Kafka는 `cp-kafka:latest` + ZooKeeper라 Kafka 4.x에서 깨질 수 있어요 (1단계에서 KRaft로 교체).
-- 루트 `README.md`의 설명("큐마다 별도 인스턴스")은 예전 구조 기준이에요. 설계 문서가 최신이에요.
+- 큐 Redis 키를 새로 만들 때는 `QueueRedisKeys`를 거쳐요. `{queueId}` 중괄호는 Redis Cluster 해시 태그라서 한 Lua 스크립트가 같은 큐의 여러 키를 다룰 수 있어요.
+- Lua 스크립트(`service/queue/src/main/resources/scripts/`)를 고치면 `RedisServiceTest`를 로컬 Redis로 꼭 돌려 봐요. Redis가 없으면 조용히 건너뛰어서 통과한 것처럼 보여요.
+- 이벤트(`QueueCommand`)의 `serviceName` 자리에는 지금 queueId를 넣어요 (이벤트 스키마 재설계 E 항목 전까지의 임시 규칙).
+- DB 구조가 바뀌면 `docs/migrations/`에 SQL을 남겨요. `hbm2ddl.auto=update`는 컬럼을 지우지 않아요.
