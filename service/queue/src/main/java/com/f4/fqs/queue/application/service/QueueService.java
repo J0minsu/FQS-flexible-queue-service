@@ -30,9 +30,11 @@ public class QueueService {
 
         UUID userId = UUID.randomUUID();
 
+        // 대기열(Redis)에 실제로 들어갔을 때만 이벤트를 발행한다.
         return redisService.lineUp(userId)
                 .filter(Boolean::booleanValue)
-                .then(executor.createEvent(QueueCommand.addQueueCommand(SERVICE_NAME, userId, LocalDateTime.now())))
+                .flatMap(added -> executor.createEvent(
+                        QueueCommand.addQueueCommand(SERVICE_NAME, userId, LocalDateTime.now())))
                 .thenReturn(userId.toString());
 
     }
@@ -45,8 +47,9 @@ public class QueueService {
 
         return redisService.consume(size)
                 .flatMap(list ->
+                    // flatMapSequential: 발행은 병렬로 하되, 응답 순서는 대기열 순서를 유지한다.
                     Flux.fromIterable(list)
-                        .flatMap(userId ->
+                        .flatMapSequential(userId ->
                             executor.createEvent(
                                 QueueCommand.consumeQueueCommand(SERVICE_NAME, UUID.fromString(userId), LocalDateTime.now())
                             )
