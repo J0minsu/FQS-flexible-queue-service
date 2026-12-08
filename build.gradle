@@ -31,6 +31,16 @@ subprojects {
 		compileOnly 'org.projectlombok:lombok'
 		annotationProcessor 'org.projectlombok:lombok'
 	}
+
+	// @Tag("integration") 테스트는 Eureka, DB, 실제 Kafka 같은 외부 인프라가 필요해서 기본 실행에서 빼요.
+	// 같이 돌리려면: ./gradlew test -PincludeIntegration
+	tasks.withType(Test).configureEach {
+		useJUnitPlatform {
+			if (!project.hasProperty('includeIntegration')) {
+				excludeTags 'integration'
+			}
+		}
+	}
 }
 
 tasks.named('test') {
