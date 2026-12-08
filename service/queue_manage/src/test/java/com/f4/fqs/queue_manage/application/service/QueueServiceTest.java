@@ -58,7 +58,7 @@ class QueueServiceTest {
         assertThat(queue.getMaxWaiting()).isEqualTo(CreateQueueRequest.DEFAULT_MAX_WAITING);
         assertThat(queue.getTenantId()).isEqualTo(7L);
         verify(registry).register(queue);
-        verify(kafkaService).startQueueCommand(42L);
+        verify(kafkaService).startQueueCommand(7L, 42L);
     }
 
     @Test
@@ -75,8 +75,8 @@ class QueueServiceTest {
         assertThat(response.status()).isEqualTo(QueueStatus.ENDED);
         assertThat(response.endedAt()).isNotNull();
         verify(registry).updateStatus(queue);
-        verify(kafkaService).endQueueCommand(1L);
-        verify(kafkaService, never()).startQueueCommand(anyLong());
+        verify(kafkaService).endQueueCommand(7L, 1L);
+        verify(kafkaService, never()).startQueueCommand(any(), anyLong());
     }
 
     @Test
@@ -97,7 +97,7 @@ class QueueServiceTest {
         assertThatThrownBy(() -> service.closeQueue(1L, 7L))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(QueueErrorCode.INVALID_QUEUE_STATUS_TRANSITION);
-        verify(kafkaService, times(1)).endQueueCommand(1L);
+        verify(kafkaService, times(1)).endQueueCommand(7L, 1L);
     }
 
     private Queue existingQueue(long id, long tenantId) {

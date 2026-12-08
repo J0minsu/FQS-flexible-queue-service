@@ -46,7 +46,7 @@ public class QueueService {
                 tenantId, userId, request.name(), QueueRedisKeys.sha256Hex(secretKey), request.maxWaitingOrDefault()));
         redisRegistry.register(queue);
 
-        kafkaService.startQueueCommand(queue.getId());
+        kafkaService.startQueueCommand(queue.getTenantId(), queue.getId());
         return new CreateQueueResponse(queue.getId(), secretKey);
     }
 
@@ -65,7 +65,7 @@ public class QueueService {
         queue.changeStatus(QueueStatus.ENDED, LocalDateTime.now());
         redisRegistry.updateStatus(queue);
 
-        kafkaService.endQueueCommand(queue.getId());
+        kafkaService.endQueueCommand(queue.getTenantId(), queue.getId());
         return new CloseQueueResponse(queue.getId(), queue.getStatus(), queue.getEndedAt());
     }
 

@@ -2,7 +2,7 @@ package com.f4.fqs.commons.reactive_kafka.kafka.producer;
 
 import com.f4.fqs.commons.domain.exception.BusinessException;
 import com.f4.fqs.commons.kafka_common.exception.StoreErrorCode;
-import com.f4.fqs.commons.kafka_common.message.QueueCommand;
+import com.f4.fqs.commons.kafka_common.message.QueueEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.core.reactive.ReactiveKafkaProducerTemplate;
@@ -14,12 +14,12 @@ import reactor.core.publisher.Mono;
 @RequiredArgsConstructor
 public final class EventProducerService implements ProducerService {
 
-    private final ReactiveKafkaProducerTemplate<String, QueueCommand> producer;
+    private final ReactiveKafkaProducerTemplate<String, QueueEvent> producer;
 
     @Override
-    public Mono<Void> send(String topic, QueueCommand message) {
+    public Mono<Void> send(String topic, String key, QueueEvent message) {
 
-        return producer.send(topic, topic, message)
+        return producer.send(topic, key, message)
                 .flatMap(result -> result.exception() == null
                         ? Mono.<Void>empty()
                         : Mono.error(result.exception()))

@@ -3,7 +3,7 @@ package com.f4.fqs.eventStore.kafka.consumer;
 import com.f4.fqs.commons.domain.exception.BusinessException;
 import com.f4.fqs.commons.kafka_common.exception.StoreErrorCode;
 import com.f4.fqs.commons.kafka_common.message.EventType;
-import com.f4.fqs.commons.kafka_common.message.QueueCommand;
+import com.f4.fqs.commons.kafka_common.message.QueueEvent;
 import com.f4.fqs.eventStore.application.response.QueueStatusResponse;
 import lombok.AllArgsConstructor;
 import lombok.RequiredArgsConstructor;
@@ -21,7 +21,9 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import reactor.kafka.receiver.KafkaReceiver;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.*;
 
 @Slf4j
@@ -32,12 +34,16 @@ public class EventHandler {
     @Value("${spring.kafka.bootstrap-servers}")
     private String SERVER;
 
-    private final ReactiveKafkaConsumerTemplate<String, QueueCommand> reactiveKafkaTemplate;
-    private final KafkaReceiver<String, QueueCommand> kafkaReceiver;
-    private final KStream<String, QueueCommand> kStream;
+    private final ReactiveKafkaConsumerTemplate<String, QueueEvent> reactiveKafkaTemplate;
+    private final KafkaReceiver<String, QueueEvent> kafkaReceiver;
+    private final KStream<String, QueueEvent> kStream;
     private final StreamsBuilder builder;
 
     public Mono<QueueStatusResponse> replay(String serviceName, LocalDateTime from, LocalDateTime to) {
+
+        // 이벤트 시각은 UTC Instant 예요. 요청의 LocalDateTime 도 UTC 로 해석해요 (결정 6: 저장은 UTC).
+        Instant fromUtc = from.toInstant(ZoneOffset.UTC);
+        Instant toUtc = to.toInstant(ZoneOffset.UTC);
 
         try (AdminClient client = AdminClient.create(Map.of("bootstrap.servers", SERVER))) {
 
@@ -48,16 +54,16 @@ public class EventHandler {
             return kafkaReceiver
                     .receive()
                     .takeWhile(rec -> rec.partition() == 0
-                            && rec.value().createdAt().isAfter(from) && rec.value().createdAt().isBefore(to)
+                            && rec.value().occurredAt().isAfter(fromUtc) && rec.value().occurredAt().isBefore(toUtc)
                             && offsetManager.offset >= rec.offset() + 1
                     )
-                    .filter(i -> i.value().serviceName().equals(serviceName))
+                    .filter(i -> String.valueOf(i.value().queueId()).equals(serviceName))
                     .map(ConsumerRecord::value)
                     .collectList()
                     .map(i -> {
                         EventType status = EventType.START_QUEUE;
                         Set<UUID> set = new LinkedHashSet<>();
-                        for (QueueCommand user : i) {
+                        for (QueueEvent user : i) {
                             log.info("user :: {}", user);
                             switch (user.eventType()) {
                                 case ADD_QUEUE -> set.add(user.userId());

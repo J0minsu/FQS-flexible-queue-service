@@ -13,6 +13,7 @@ dependencies {
 
 //	implementation 'org.springframework.boot:spring-boot-starter-webflux'
 	implementation 'org.springframework.kafka:spring-kafka'
+	implementation 'io.micrometer:micrometer-core'
 //	implementation 'io.projectreactor.kafka:reactor-kafka:1.3.22'
 	testImplementation 'org.springframework.kafka:spring-kafka-test'
 //	testImplementation 'io.projectreactor:reactor-test'

@@ -1,7 +1,7 @@
 package com.f4.fqs.commons.kafka.config;
 
 
-import com.f4.fqs.commons.kafka_common.message.QueueCommand;
+import com.f4.fqs.commons.kafka_common.message.QueueEvent;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.beans.factory.annotation.Value;
@@ -24,7 +24,7 @@ public class KafkaConfig {
 
 
     @Bean
-    public KafkaTemplate<String, QueueCommand> reactiveKafkaTemplate() {
+    public KafkaTemplate<String, QueueEvent> queueEventKafkaTemplate() {
 
         return new KafkaTemplate<>(
                         new DefaultKafkaProducerFactory<>(
