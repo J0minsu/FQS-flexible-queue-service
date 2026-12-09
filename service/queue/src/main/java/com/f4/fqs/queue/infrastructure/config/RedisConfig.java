@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.ReactiveRedisTemplate;
@@ -38,7 +39,12 @@ public class RedisConfig {
 
 
 
+    /**
+     * 자동 구성의 {@code reactiveStringRedisTemplate} 도 같은 타입(ReactiveRedisTemplate&lt;String, String&gt;)이라
+     * {@code @Primary} 가 없으면 RedisService 주입이 "빈이 2개" 로 실패해서 큐 서버가 기동하지 않아요.
+     */
     @Bean
+    @Primary
     public ReactiveRedisTemplate<String, String> reactiveRedisTemplate(ReactiveRedisConnectionFactory factory) {
 
         RedisSerializer<String> serializer = new StringRedisSerializer();
