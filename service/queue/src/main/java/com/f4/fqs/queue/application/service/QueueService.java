@@ -4,11 +4,11 @@ import com.f4.fqs.commons.domain.exception.BusinessException;
 import com.f4.fqs.commons.kafka_common.message.QueueEvent;
 import com.f4.fqs.commons.reactive_kafka.kafka.producer.EventSourcingExecutor;
 import com.f4.fqs.queue.application.response.RankResponse;
+import com.f4.fqs.queue.infrastructure.outbox.AdmissionOutboxRelay;
 import com.f4.fqs.queue.presentation.exception.QueueErrorCode;
 import com.f4.fqs.queue.redis.service.RedisService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -23,13 +23,16 @@ public class QueueService {
 
     private final RedisService redisService;
     private final EventSourcingExecutor executor;
+    private final AdmissionOutboxRelay outboxRelay;
     private final int maxConsumeSize;
 
     public QueueService(RedisService redisService,
                         EventSourcingExecutor executor,
+                        AdmissionOutboxRelay outboxRelay,
                         @Value("${fqs.queue.max-consume-size:1000}") int maxConsumeSize) {
         this.redisService = redisService;
         this.executor = executor;
+        this.outboxRelay = outboxRelay;
         this.maxConsumeSize = maxConsumeSize;
     }
 
@@ -53,14 +56,12 @@ public class QueueService {
             return Mono.error(new BusinessException(QueueErrorCode.CONSUME_SIZE_TOO_LARGE));
         }
 
-        return redisService.consume(queueId, size)
-                .flatMap(list ->
-                    Flux.fromIterable(list)
-                        .flatMapSequential(userId ->
-                            executor.createEvent(QueueEvent.consumeQueue(tenantId, queueId, UUID.fromString(userId)))
-                            .then(Mono.just(userId))
-                        ).collectList()
-                );
+        // 입장 이벤트는 consume.lua 가 꺼내기와 같은 스크립트에서 아웃박스에 남겨요. 여기서는 바로 한 번 보내 보고,
+        // Kafka 가 죽어 있으면 아웃박스에 남겨 둔 채 응답해요 (sweep 이 나중에 다시 보내요). 응답은 Kafka 와 상관없이 성공해요.
+        return redisService.consume(tenantId, queueId, size)
+                .flatMap(users -> users.isEmpty()
+                        ? Mono.just(users)
+                        : outboxRelay.drain(queueId).thenReturn(users));
     }
 
     /**

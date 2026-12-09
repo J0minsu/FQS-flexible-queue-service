@@ -53,6 +53,14 @@ public class EventSourcingExecutor {
     }
 
     /**
+     * {@link #createEvent} 와 같은 토픽과 키로 보내지만 실패를 호출자에게 그대로 전달해요.
+     * 아웃박스처럼 "보낸 게 확인된 것만 지우는" 쪽에서 써요.
+     */
+    public Mono<Void> publishQueueEvent(QueueEvent event) {
+        return publish(CommonConstraints.QUEUE_EVENTS_TOPIC, event);
+    }
+
+    /**
      * event_store 가 큐별 토픽으로 다시 나눠 보낼 때 쓰는 발행. 실패를 호출자에게 그대로 전달한다.
      */
     public Mono<Void> divideEvent(String topicName, QueueEvent event) {

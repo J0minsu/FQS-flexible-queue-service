@@ -12,6 +12,16 @@ class QueueRedisKeysTest {
         assertThat(QueueRedisKeys.meta(42)).isEqualTo("queue:{42}:meta");
         assertThat(QueueRedisKeys.admitted(42)).isEqualTo("queue:{42}:admitted");
         assertThat(QueueRedisKeys.seq(42)).isEqualTo("queue:{42}:seq");
+        assertThat(QueueRedisKeys.outbox(42)).isEqualTo("queue:{42}:outbox");
+        assertThat(QueueRedisKeys.outboxLock(42)).isEqualTo("queue:{42}:outbox-lock");
+    }
+
+    @Test
+    void 아웃박스_키에서_queueId를_꺼낸다() {
+        assertThat(QueueRedisKeys.queueIdOfOutbox(QueueRedisKeys.outbox(42))).isEqualTo(42L);
+        assertThat(QueueRedisKeys.queueIdOfOutbox("queue:{42}:waiting")).isEqualTo(-1L);
+        assertThat(QueueRedisKeys.queueIdOfOutbox("queue:{abc}:outbox")).isEqualTo(-1L);
+        assertThat(QueueRedisKeys.queueIdOfOutbox(null)).isEqualTo(-1L);
     }
 
     @Test

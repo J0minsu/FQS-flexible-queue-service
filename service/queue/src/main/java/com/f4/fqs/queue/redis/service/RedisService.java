@@ -53,10 +53,11 @@ public class RedisService {
     /**
      * 대기열 앞에서부터 최대 size 명을 꺼내고 입장 완료로 기록해요.
      * ZPOPMIN 과 기록을 한 스크립트에서 해서, 여러 요청이 동시에 와도 같은 사용자가 두 번 나오지 않아요.
+     * 같은 스크립트에서 입장 이벤트를 아웃박스({@code queue:{id}:outbox})에도 남겨요. Kafka 발행은 그 뒤에 따로 해요.
      */
-    public Mono<List<String>> consume(long queueId, int size) {
-        return redis.execute(CONSUME, List.of(meta(queueId), waiting(queueId), admitted(queueId)),
-                        List.of(String.valueOf(size), String.valueOf(admittedTtl.toMillis())))
+    public Mono<List<String>> consume(Long tenantId, long queueId, int size) {
+        return redis.execute(CONSUME, List.of(meta(queueId), waiting(queueId), admitted(queueId), outbox(queueId)),
+                        List.of(String.valueOf(size), String.valueOf(admittedTtl.toMillis()), tenantId == null ? "" : tenantId.toString()))
                 .next()
                 .flatMap(result -> switch (result.get(0)) {
                     case "OK" -> Mono.just(List.copyOf(result.subList(1, result.size())));

@@ -43,6 +43,29 @@ class QueueStateRebuilderTest {
     }
 
     @Test
+    void 아웃박스가_늦게_다시_보낸_입장_이벤트도_한_번만_반영되고_진입보다_먼저_와도_대기열에_되살아나지_않는다() {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), c = UUID.randomUUID();
+        QueueStateRebuilder r = new QueueStateRebuilder(List.of(42L), TTL, NOW);
+        // 아웃박스는 같은 항목을 여러 번 보내도 eventId 와 시각이 같아요 (Kafka 장애 뒤 재전송)
+        QueueEvent lateConsumeA = QueueEvent.consumeQueue(7L, 42L, a, UUID.randomUUID(), NOW.minusSeconds(120));
+        QueueEvent consumeC = QueueEvent.consumeQueue(7L, 42L, c, UUID.randomUUID(), NOW.minusSeconds(30));
+
+        r.apply(add(42L, a, 1));
+        r.apply(add(42L, b, 2));
+        r.apply(consumeC);           // c 의 입장 이벤트가 진입 이벤트보다 먼저 도착
+        r.apply(add(42L, c, 3));
+        r.apply(lateConsumeA);       // Kafka 가 살아난 뒤 늦게 도착
+        r.apply(lateConsumeA);       // ack 유실로 한 번 더
+
+        QueueStateRebuilder.QueueState state = r.result().get(0);
+        assertThat(state.waiting).containsOnlyKeys(b);
+        assertThat(state.admitted).containsOnlyKeys(a, c);
+        assertThat(state.admitted.get(a)).isEqualTo(NOW.minusSeconds(120).plus(TTL).toEpochMilli());
+        assertThat(state.maxSeq).isEqualTo(3L);
+        assertThat(r.duplicatesSkipped()).isEqualTo(1);
+    }
+
+    @Test
     void 만료된_입장_기록은_되살리지_않지만_대기열에서는_뺀다() {
         UUID a = UUID.randomUUID();
         QueueStateRebuilder r = new QueueStateRebuilder(List.of(42L), TTL, NOW);

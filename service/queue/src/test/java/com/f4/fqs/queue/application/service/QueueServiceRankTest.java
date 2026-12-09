@@ -22,7 +22,7 @@ class QueueServiceRankTest {
     @BeforeEach
     void setUp() {
         redisService = mock(RedisService.class);
-        queueService = new QueueService(redisService, mock(EventSourcingExecutor.class), 1000);
+        queueService = new QueueService(redisService, mock(EventSourcingExecutor.class), mock(com.f4.fqs.queue.infrastructure.outbox.AdmissionOutboxRelay.class), 1000);
     }
 
     @Test
