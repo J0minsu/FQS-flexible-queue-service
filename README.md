@@ -4,7 +4,7 @@
 
 > *FQS is a B2B SaaS that puts a waiting room in front of high-traffic services such as ticketing. Customers integrate through a Java SDK. The docs are in Korean.*
 
-- 원래 4인 팀 프로젝트로 시작했고 ([원본 레포](https://github.com/kimgunwooo/FQS-flexible-queue-service), [발표 자료](https://www.canva.com/design/DAGU1Sn5DZs/qyF85ie-T7Vt-qavJ2KYDA/edit?utm_content=DAGU1Sn5DZs&utm_campaign=designshare&utm_medium=link2&utm_source=sharebutton)), 지금은 "실제로 돌아가는 포트폴리오"를 목표로 구조를 다시 잡고 있어요.
+- 원래 kimgunwooo님과 F4 팀이 함께 만든 4인 팀 프로젝트로 시작했고 ([원본 레포](https://github.com/kimgunwooo/FQS-flexible-queue-service), [발표 자료](https://www.canva.com/design/DAGU1Sn5DZs/qyF85ie-T7Vt-qavJ2KYDA/edit?utm_content=DAGU1Sn5DZs&utm_campaign=designshare&utm_medium=link2&utm_source=sharebutton)), 지금은 J0minsu가 이어받아 "실제로 돌아가는 포트폴리오"를 목표로 구조를 다시 잡고 개인적으로 개선하고 있어요.
 - SDK: [J0minsu/FQS-sdk](https://github.com/J0minsu/FQS-sdk)
 
 ![service-range.png](docs/images/service-range.png)
