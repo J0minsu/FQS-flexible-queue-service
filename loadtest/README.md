@@ -3,18 +3,22 @@
 계획과 판단 기준은 [docs/loadtest/plan.md](../docs/loadtest/plan.md) 에 있어요. 이 문서는 **어떻게 돌리는지**만 다뤄요.
 기준 환경은 Windows + Docker Desktop(WSL2) 이고, EC2 같은 리눅스에서도 명령은 같아요.
 
-## 지금 들어 있는 것 (1차: 환경 + 스모크)
+## 지금 들어 있는 것
 
 | 파일 | 하는 일 |
 | --- | --- |
-| `docker-compose.yml` | 테스트 대상(게이트웨이, 큐 서버 N대, Redis, Kafka 등) + 관측(Prometheus, Grafana, exporter) + k6 + 이미지 빌드 |
+| `docker-compose.yml` | 테스트 대상(게이트웨이, 큐 서버 N대, Redis, Kafka 등) + 관측(Prometheus, Grafana, exporter) + k6 + 이미지 빌드 + `docker stats` 기록 |
 | `prometheus/prometheus.yml` | 큐 서버 여러 대를 자동으로 찾아서 지표 수집 |
 | `grafana/` | Prometheus 데이터소스와 대시보드 "FQS 부하 테스트" 자동 등록 |
 | `k6/bootstrap.js` | 가입 → 로그인 → 큐 N개 생성 → `data/queues.json` |
+| `k6/seed.js` | 큐마다 대기자 W명을 미리 줄 세우고 식별자를 `data/ids.json` 에 저장 |
 | `k6/s0-smoke.js` | S0 스모크. 수집 대상 확인 + 사용자 여정 + 인증 거절 |
-| `k6/lib/` | 공통 설정(SLO, 태그), 큐 목록 읽기 |
+| `k6/s1-add.js` | S1 진입 한계 (계단식 도착률, 단계별 SLO 판정) |
+| `k6/s2-ranks.js` | S2 순번 조회 한계 (정책 목표 17,600 req/s) |
+| `k6/s3-consume.js` | S3 입장 size(1, 15, 100, 1000)가 지연과 다른 요청에 주는 영향 |
+| `k6/lib/` | 공통 설정(SLO, 태그), 큐/식별자 읽기, 계단식 단계 계산과 결과 표 |
 
-S1 이후 시나리오(`seed.js`, S1~S6, `verify/`)는 다음 PR 에서 들어와요 (plan.md 11장의 PR 나누기).
+S4~S6 과 정합성 검사(`verify/`)는 다음 PR 에서 들어와요 (plan.md 11장의 PR 나누기).
 
 ## 먼저 알아 두면 좋은 개념
 
@@ -112,12 +116,89 @@ docker compose up -d --wait --scale queue=1
 
 ### 실행 사이 초기화
 
-이전 실행의 대기자와 이벤트가 다음 결과에 섞이지 않게, 시나리오마다 Redis 와 Kafka 를 새로 만들어요.
+이전 실행의 대기자와 이벤트가 다음 결과에 섞이지 않게, 시나리오마다 전체를 내렸다 올려요 (약 1분 30초).
 
 ```powershell
-docker compose up -d --force-recreate --renew-anon-volumes redis kafka kafka-init
-docker compose run --rm k6 run /scripts/bootstrap.js   # 큐 메타가 Redis 와 같이 지워져서 큐를 다시 만들어요
+docker compose down                                   # 컨테이너만 내려요. Prometheus 기록은 남아요
+docker compose up -d --wait --scale queue=1
+docker compose run --rm k6 run /scripts/bootstrap.js  # Redis, MySQL 이 비었으니 큐를 다시 만들어요
 ```
+
+Redis 와 Kafka 만 새로 만들면 안 돼요. 큐 서버가 옛 Redis 주소로 계속 재연결을 시도하면서 명령이 타임아웃 나요 (직접 겪었어요).
+
+## 용량 측정 (S1~S3)
+
+### 측정 전 체크리스트
+
+- [ ] **IDE, 게임 런처, 브라우저 탭 여러 개 같은 무거운 프로그램을 닫았어요** (발생기와 서버가 같은 CPU 를 나눠 써요)
+- [ ] 노트북이면 전원을 연결하고 Windows 전원 모드를 "최고 성능"으로
+- [ ] 이번 측정의 `FQS_TAG` 가 `.env` 에 맞게 들어가 있어요 (결과 파일에 같이 남아요)
+- [ ] 직전 실행 뒤에 초기화했어요
+
+측정 중에는 다른 터미널에서 컨테이너 CPU 를 기록해 둬요. `docker stats` 의 CPU % 는 논리 코어 1개 = 100% 기준이에요.
+k6 에 남는 몫(plan.md 5.2)의 80% 를 넘는 구간은 **발생기가 병목이라 무효**예요.
+
+| 큐 서버 | 서버 쪽 CPU 상한 합 | k6 에 남는 스레드 | k6 CPU 경고선 |
+| --- | --- | --- | --- |
+| 1대 | 6 | 6 | 480% |
+| 2대 | 8 | 4 | 320% |
+
+```powershell
+docker compose --profile stats up -d docker-stats     # docs/loadtest/results/docker-stats-<시각>.csv 에 1초마다 기록
+# ... 측정 ...
+docker compose --profile stats stop docker-stats
+```
+
+### 어떻게 판정하나요
+
+S1, S2 는 도착률을 계단처럼 올려요: **워밍업 1분 → (올리기 10초 → 유지 2분) × 단계 수**.
+요청마다 `stage` 태그가 붙어서 **단계마다 따로** p95, p99, 에러율을 판정해요. 실행 전체를 한 번에 보면 낮은 단계가 높은 단계의 지연을 가려서 한계가 안 보여요.
+
+- 어느 단계든 SLO 가 깨지면 30초 뒤 실행을 멈추고 **종료 코드 99** 로 끝나요. 한계를 찾는 실험이라 마지막 단계에서 멈추는 건 정상이에요.
+- 끝나면 단계별 표와 **"지속 가능 최대 처리량"**(SLO 를 지키며 유지 구간을 끝까지 버틴 가장 높은 단계)을 보여 주고, 같은 내용을 `docs/loadtest/results/<시나리오>-q<서버수>-<시각>.json` 에 남겨요.
+- "발생기" 칸이 `목표 미달 또는 중단(무효)` 이면 k6 가 목표 도착률을 못 맞췄거나 그 단계 중간에 멈춘 거예요. 그 단계 숫자는 쓰지 않아요.
+- SLO 출발값: add, ranks p95 100ms / p99 300ms, consume(size 15) p95 200ms, 에러율 0.1% (`k6/lib/config.js`, plan.md 7.1).
+
+단계 값은 환경변수로 바꿀 수 있어요: `S1_START`, `S1_STEP`, `S1_STEPS`, `S2_START`, `S2_STEP`, `S2_STEPS`, `STEP_HOLD`(기본 2m), `STEP_RAMP`(기본 10s), `WARMUP`(기본 1m), 가상 사용자 수 `PRE_VUS`, `MAX_VUS`.
+
+### S1 진입 한계 (약 20분)
+
+```powershell
+# 초기화 후. 진입은 큐 상한(30,000명)에 걸리지 않게 큐를 넉넉히 만들어요
+docker compose run --rm -e QUEUE_COUNT=100 k6 run /scripts/bootstrap.js
+docker compose run --rm -e QUEUE_SERVERS=1 k6 run -o experimental-prometheus-rw /scripts/s1-add.js
+```
+
+- 기본 단계: 500, 1000, ... 4000 req/s. 큐 용량 합이 계획 진입 수보다 작으면 시작 전에 멈추고 필요한 `QUEUE_COUNT` 를 알려 줘요.
+- 큐 상한에 걸린 429 는 에러율에서 빼고 `add_queue_full` 로 따로 세요. 1% 를 넘으면 큐가 모자란 실행이라 다시 해요.
+
+### S2 순번 조회 한계 (약 25분)
+
+```powershell
+# 초기화 후. 큐 20개에 7,500명씩 = 15만 명 (공유 티어 20 단위)
+docker compose run --rm -e QUEUE_COUNT=20 k6 run /scripts/bootstrap.js
+docker compose run --rm -e SEED_QUEUES=20 -e SEED_PER_QUEUE=7500 k6 run /scripts/seed.js
+docker compose run --rm -e QUEUE_SERVERS=1 k6 run -o experimental-prometheus-rw /scripts/s2-ranks.js
+```
+
+- 기본 단계: 2,000, 4,000, ... 20,000 req/s. 정책 목표 17,600 req/s 를 넘는지 마지막 줄에 적어 줘요.
+- 로컬 PC 에서는 높은 단계에서 발생기(k6)가 먼저 모자랄 수 있어요. 그러면 "목표 미달"로 표시되고, 그 구간은 EC2 에서 다시 재요.
+
+### S3 입장 size 영향 (약 14분)
+
+```powershell
+# S2 를 방금 돌렸으면 초기화 없이 같은 seed 로 바로 해도 돼요 (S2 는 아무도 입장시키지 않아요)
+docker compose run --rm -e QUEUE_SERVERS=1 k6 run -o experimental-prometheus-rw /scripts/s3-consume.js
+```
+
+- 배경으로 순번 조회 2,000 req/s 를 계속 걸고, consume 의 size 를 1 → 15 → 100 → 1000 으로 3분씩 바꿔요.
+- 결과 표에서 **size 가 커질 때 배경 순번 조회의 p99 가 얼마나 올라가는지**가 핵심이에요. consume.lua 가 도는 동안 Redis 가 다른 명령을 못 받거든요.
+
+### 권장 순서 (plan.md 8장)
+
+1. 큐 서버 1대: S1 → 초기화 → S2 → S3
+2. 큐 서버 2대(`--scale queue=2`, `-e QUEUE_SERVERS=2`): S1 → 초기화 → S2
+3. 같은 실행을 3번 반복해서 중앙값을 써요 (결과 문서는 다음 PR)
 
 ### 끄기
 
@@ -145,6 +226,7 @@ docker compose down -v     # Prometheus 기록, Gradle 캐시까지 전부 지�
 | k6 가 `error setting rlimit` | 호스트가 파일 디스크립터 한도 65536 을 허용하지 않아요. `.env` 에 `K6_NOFILE=20000` 처럼 낮춰요 |
 | k6 가 `experimental-prometheus-rw output has been deprecated` 경고 | k6 v3 에서 빠질 예정이라는 안내예요. 2.4.0 에서는 동작해요 (백로그 G10) |
 | Git Bash 에서 `/scripts/...` 경로가 `C:/Program Files/Git/scripts/...` 로 바뀌어 실패 | Git Bash(MSYS)가 `/` 로 시작하는 인자를 Windows 경로로 바꿔요. PowerShell 을 쓰거나, Git Bash 에서는 명령 앞에 `MSYS_NO_PATHCONV=1` 을 붙여요 |
+| 부하 중 `gateway` 나 `queue` 가 `Exited (137)` | 메모리 부족(OOM)이에요. 이미지 기본 설정이 힙을 메모리의 80% 로 잡아서 compose 에서 `-Xmx512m` 으로 묶어 두었어요 (백로그 G12). 그래도 죽으면 `docker inspect <컨테이너> --format '{{.State.OOMKilled}}'` 결과와 같이 알려 주세요 |
 | 이미지 빌드가 너무 느림 | Windows 드라이브(D:)를 컨테이너에 마운트하면 파일 접근이 느려요. 레포를 WSL 안(`\\wsl$\...`)에 클론하면 빨라져요 |
 
 ## 버전 (결과 문서에 그대로 적어요)
