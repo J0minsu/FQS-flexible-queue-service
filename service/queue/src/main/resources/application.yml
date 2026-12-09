@@ -34,3 +34,10 @@ fqs:
     admitted-ttl: 10m
     # consume 한 번에 꺼낼 수 있는 최대 인원
     max-consume-size: 1000
+  outbox:
+    # 입장 이벤트 아웃박스를 훑어서 못 보낸 걸 다시 보내는 주기 (ms)
+    sweep-interval-ms: 5000
+    # 한 번에 읽어서 보내는 항목 수
+    batch-size: 500
+    # 한 큐의 아웃박스를 비우는 동안 잡는 잠금 시간
+    lock-ttl: 30s

@@ -48,6 +48,14 @@ public record QueueEvent(
         return of(tenantId, queueId, EventType.CONSUME_QUEUE, userId, null);
     }
 
+    /**
+     * 아웃박스에서 꺼낸 입장 이벤트. eventId 와 시각을 호출자가 정해요.
+     * 같은 아웃박스 항목을 여러 번 보내도 eventId 가 같아서, 소비자(복구 재생 등)가 한 번만 반영해요.
+     */
+    public static QueueEvent consumeQueue(Long tenantId, long queueId, UUID userId, UUID eventId, Instant occurredAt) {
+        return new QueueEvent(CURRENT_SCHEMA_VERSION, eventId, tenantId, queueId, EventType.CONSUME_QUEUE, userId, null, occurredAt);
+    }
+
     public static QueueEvent endQueue(Long tenantId, long queueId) {
         return of(tenantId, queueId, EventType.END_QUEUE, null, null);
     }

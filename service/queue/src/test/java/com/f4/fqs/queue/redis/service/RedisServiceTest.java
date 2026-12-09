@@ -7,7 +7,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.ReactiveRedisConnection;
+import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import reactor.core.publisher.Flux;
@@ -106,14 +108,14 @@ class RedisServiceTest {
         assertThatThrownBy(() -> serverA.lineUp(1, UUID.randomUUID()).block())
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(QueueErrorCode.QUEUE_NOT_ACCEPTING);
-        assertThat(serverA.consume(1, 10).block()).containsExactly(waiting.toString());
+        assertThat(serverA.consume(1L, 1, 10).block()).containsExactly(waiting.toString());
     }
 
     @Test
     void 끝난_큐는_입장시킬_수_없다() {
         openQueue(1, "ENDED", 0);
 
-        assertThatThrownBy(() -> serverA.consume(1, 1).block())
+        assertThatThrownBy(() -> serverA.consume(1L, 1, 1).block())
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(QueueErrorCode.QUEUE_NOT_CONSUMABLE);
     }
@@ -135,7 +137,7 @@ class RedisServiceTest {
         UUID user = UUID.randomUUID();
         serverA.lineUp(1, user).block();
 
-        assertThat(serverA.consume(1, 1).block()).containsExactly(user.toString());
+        assertThat(serverA.consume(1L, 1, 1).block()).containsExactly(user.toString());
 
         assertThatThrownBy(() -> serverA.getMyRank(1, user.toString()).block())
                 .isInstanceOf(BusinessException.class)
@@ -146,10 +148,32 @@ class RedisServiceTest {
     }
 
     @Test
+    void 입장시키면_같은_스크립트에서_아웃박스에_입장_이벤트가_남는다() {
+        openQueue(1, "ACTIVE", 0);
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        serverA.lineUp(1, first).block();
+        serverA.lineUp(1, second).block();
+
+        serverA.consume(7L, 1, 2).block();
+
+        List<MapRecord<String, Object, Object>> entries =
+                redis.opsForStream().range(QueueRedisKeys.outbox(1), Range.unbounded()).collectList().block();
+        assertThat(entries).hasSize(2);
+        assertThat(entries).extracting(e -> e.getValue().get("userId"))
+                .containsExactly(first.toString(), second.toString());
+        assertThat(entries).allSatisfy(e -> {
+            assertThat(e.getValue().get("type")).isEqualTo("CONSUME_QUEUE");
+            assertThat(e.getValue().get("tenantId")).isEqualTo("7");
+            assertThat(Long.parseLong((String) e.getValue().get("at"))).isPositive();
+        });
+    }
+
+    @Test
     void 빈_큐에서_입장시키면_빈_목록이다() {
         openQueue(1, "ACTIVE", 0);
 
-        assertThat(serverA.consume(1, 5).block()).isEmpty();
+        assertThat(serverA.consume(1L, 1, 5).block()).isEmpty();
     }
 
     @Test
@@ -159,8 +183,8 @@ class RedisServiceTest {
         UUID inOne = UUID.randomUUID();
         serverA.lineUp(1, inOne).block();
 
-        assertThat(serverA.consume(2, 10).block()).isEmpty();
-        assertThat(serverA.consume(1, 10).block()).containsExactly(inOne.toString());
+        assertThat(serverA.consume(1L, 2, 10).block()).isEmpty();
+        assertThat(serverA.consume(1L, 1, 10).block()).containsExactly(inOne.toString());
     }
 
     @Test
@@ -184,7 +208,7 @@ class RedisServiceTest {
             long queueId = q;
             // 두 서버가 같은 큐에 consume(3) 을 동시에 여러 번 보내요
             List<List<String>> batches = Flux.fromStream(IntStream.range(0, 40).boxed())
-                    .flatMap(i -> Mono.defer(() -> (i % 2 == 0 ? serverA : serverB).consume(queueId, 3))
+                    .flatMap(i -> Mono.defer(() -> (i % 2 == 0 ? serverA : serverB).consume(1L, queueId, 3))
                             .subscribeOn(Schedulers.parallel()))
                     .collectList()
                     .block(Duration.ofSeconds(30));
@@ -193,6 +217,8 @@ class RedisServiceTest {
             Set<String> unique = new HashSet<>(all);
             assertThat(all).hasSize(perQueue);
             assertThat(unique).hasSize(perQueue);
+            // 꺼낸 사람 수와 아웃박스에 남은 입장 이벤트 수가 정확히 같아요 (동시 요청에서도 빠지거나 겹치지 않음)
+            assertThat(redis.opsForStream().size(QueueRedisKeys.outbox(queueId)).block()).isEqualTo((long) perQueue);
 
             // 각 배치 안에서는 진입 순서가 유지돼요
             List<String> order = expected.get(q - 1).stream().map(UUID::toString).toList();

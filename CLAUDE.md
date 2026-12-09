@@ -77,5 +77,6 @@ FQS(Flexible Queue Service)는 티켓팅 같은 대규모 트래픽용 **대기�
 - 큐 Redis 키를 새로 만들 때는 `QueueRedisKeys`를 거쳐요. `{queueId}` 중괄호는 Redis Cluster 해시 태그라서 한 Lua 스크립트가 같은 큐의 여러 키를 다룰 수 있어요.
 - Lua 스크립트(`service/queue/src/main/resources/scripts/`)를 고치면 `RedisServiceTest`를 로컬 Redis로 꼭 돌려 봐요. Redis가 없으면 조용히 건너뛰어서 통과한 것처럼 보여요.
 - 큐 이벤트는 `QueueEvent`의 팩토리(`addQueue` 등)로 만들어요. 진입 이벤트에는 Redis가 준 `seq`를 꼭 넣어요. 없으면 Kafka 재생 복구에서 순서가 깨져요.
+- 입장(CONSUME) 이벤트는 서비스에서 직접 발행하지 않아요. `consume.lua`가 `queue:{id}:outbox`에 남기고 `AdmissionOutboxRelay`가 보내요. 직접 발행을 다시 붙이면 두 번 나가요.
 - 대기열 상태를 바꾸는 새 동작(이탈 등)을 만들면 이벤트도 발행하고 `QueueStateRebuilder`에 반영해요. 안 그러면 Redis 복구 때 그 변화가 사라져요.
 - DB 구조가 바뀌면 `docs/migrations/`에 SQL을 남겨요. `hbm2ddl.auto=update`는 컬럼을 지우지 않아요.

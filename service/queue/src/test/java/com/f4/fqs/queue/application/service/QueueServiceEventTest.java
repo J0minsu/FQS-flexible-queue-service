@@ -5,6 +5,7 @@ import com.f4.fqs.commons.kafka_common.message.QueueEvent;
 import com.f4.fqs.commons.kafka_common.metric.EventPublishMetrics;
 import com.f4.fqs.commons.reactive_kafka.kafka.producer.EventSourcingExecutor;
 import com.f4.fqs.commons.reactive_kafka.kafka.producer.ProducerService;
+import com.f4.fqs.queue.infrastructure.outbox.AdmissionOutboxRelay;
 import com.f4.fqs.queue.redis.service.RedisService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class QueueServiceEventTest {
@@ -30,6 +33,7 @@ class QueueServiceEventTest {
     private final List<QueueEvent> published = new CopyOnWriteArrayList<>();
     private final List<String> keys = new CopyOnWriteArrayList<>();
     private RedisService redisService;
+    private AdmissionOutboxRelay outboxRelay;
     private QueueService queueService;
 
     @BeforeEach
@@ -42,7 +46,8 @@ class QueueServiceEventTest {
                     keys.add(topic + "|" + key);
                 })
                 .then();
-        queueService = new QueueService(redisService, new EventSourcingExecutor(producer, Duration.ofSeconds(1), new EventPublishMetrics(null)), 1000);
+        outboxRelay = mock(AdmissionOutboxRelay.class);
+        queueService = new QueueService(redisService, new EventSourcingExecutor(producer, Duration.ofSeconds(1), new EventPublishMetrics(null)), outboxRelay, 1000);
     }
 
     @Test
@@ -82,15 +87,24 @@ class QueueServiceEventTest {
     }
 
     @Test
-    void 꺼낸_사용자마다_CONSUME_QUEUE_이벤트가_발행되고_응답은_대기열_순서를_유지한다() {
+    void 입장은_아웃박스를_바로_한_번_비우고_대기열_순서대로_응답한다() {
         List<String> users = List.of(UUID.randomUUID().toString(), UUID.randomUUID().toString(), UUID.randomUUID().toString());
-        when(redisService.consume(eq(42L), anyInt())).thenReturn(Mono.just(users));
+        when(redisService.consume(eq(7L), eq(42L), anyInt())).thenReturn(Mono.just(users));
+        when(outboxRelay.drain(42L)).thenReturn(Mono.just(3));
 
         List<String> result = queueService.consume(7L, 42L, 3).block();
 
         assertThat(result).containsExactlyElementsOf(users);
-        assertThat(published).hasSize(3)
-                .allMatch(c -> c.eventType() == EventType.CONSUME_QUEUE && c.seq() == null && c.queueId() == 42L);
-        assertThat(published).extracting(QueueEvent::eventId).doesNotHaveDuplicates();
+        verify(outboxRelay).drain(42L);
+        // 입장 이벤트는 아웃박스가 보내요. 서비스가 따로 보내면 두 번 나가요.
+        assertThat(published).isEmpty();
+    }
+
+    @Test
+    void 아무도_꺼내지_않았으면_아웃박스를_건드리지_않는다() {
+        when(redisService.consume(eq(7L), eq(42L), anyInt())).thenReturn(Mono.just(List.of()));
+
+        assertThat(queueService.consume(7L, 42L, 3).block()).isEmpty();
+        verifyNoInteractions(outboxRelay);
     }
 }
