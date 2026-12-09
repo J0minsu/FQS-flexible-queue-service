@@ -44,8 +44,8 @@ public class ReservationScheduler {
     private final TransactionTemplate tx;
     private final Clock clock;
 
-    @Scheduled(initialDelayString = "${fqs.reservation.scheduler-initial-delay:10s}",
-            fixedDelayString = "${fqs.reservation.scheduler-interval:15s}")
+    @Scheduled(initialDelayString = "${fqs.reservation.scheduler-initial-delay:PT10S}",
+            fixedDelayString = "${fqs.reservation.scheduler-interval:PT15S}")
     public void tick() {
         LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
 

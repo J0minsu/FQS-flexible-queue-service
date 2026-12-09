@@ -72,8 +72,8 @@ public class RedisRecoveryService {
     }
 
     /** 표식 키가 없을 때만 복구해요. 앱 시작 직후와 주기적으로 불려요. */
-    @Scheduled(initialDelayString = "${fqs.recovery.check-initial-delay:5s}",
-            fixedDelayString = "${fqs.recovery.check-interval:30s}")
+    @Scheduled(initialDelayString = "${fqs.recovery.check-initial-delay:PT5S}",
+            fixedDelayString = "${fqs.recovery.check-interval:PT30S}")
     public void recoverIfRedisWasLost() {
         try {
             if (Boolean.TRUE.equals(redis.hasKey(EPOCH_KEY))) {

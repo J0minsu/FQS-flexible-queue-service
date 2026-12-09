@@ -1,0 +1,339 @@
+# 부하 테스트 전용 compose (docs/loadtest/plan.md 5장).
+#
+# 기존 docker-compose.yml, dev/docker-compose.yaml 과 다른 점
+#   - 이미지: 현재 커밋으로 직접 만든 fqs/<모듈>:${FQS_TAG} 를 써요 (예전 팀 이미지 kwforu/*:latest 아님)
+#   - 네트워크: compose 가 직접 만들어요 (외부 네트워크를 미리 만들 필요 없음)
+#   - 버전: 모든 이미지 태그를 고정해요. 결과 문서에 이 버전들을 적어요
+#   - CPU/메모리 상한: 숫자의 주어를 "내 PC" 가 아니라 "2 vCPU 큐 서버 1대" 로 만들려고 걸어요
+#
+# 큐 서버 대수는 --scale 로 바꿔요:   docker compose up -d --scale queue=2
+# 자세한 실행 순서는 loadtest/README.md 를 봐요.
+
+name: fqs-loadtest
+
+# Spring 서비스 공통 설정. yml 을 고치지 않고 환경변수로 덮어써요 (환경변수가 application.yml 보다 우선이에요).
+x-spring-env: &spring-env
+  EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka:19090/eureka/
+  EUREKA_INSTANCE_PREFERIPADDRESS: "true"
+  # 큐 서버를 늘리거나 줄였을 때 게이트웨이가 빨리 알아채도록 Eureka 주기를 30초 → 5초로 줄여요
+  EUREKA_INSTANCE_LEASERENEWALINTERVALINSECONDS: "5"
+  EUREKA_CLIENT_REGISTRYFETCHINTERVALSECONDS: "5"
+  SPRING_CLOUD_LOADBALANCER_CACHE_TTL: 5s
+  SPRING_DATA_REDIS_HOST: redis
+  SPRING_DATA_REDIS_PORT: "6379"
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus
+  # 서버 쪽 p95/p99 를 구하려면 HTTP 지연 히스토그램이 필요해요 (코드 수정 없이 켜기)
+  JAVA_TOOL_OPTIONS: -Dmanagement.metrics.distribution.percentiles-histogram.http.server.requests=true
+
+# 이미지에 -Dspring.profiles.active=dev 가 박혀 있어요. 명령줄 인자가 그보다 우선이라 여기서 바꿔요.
+# loadtest 프로필 파일은 없어서 기본 application.yml 만 읽어요 (dev 프로필은 prometheus 엔드포인트를 안 열어요).
+x-spring-command: &spring-command ["--spring.profiles.active=loadtest"]
+
+x-spring-healthcheck: &spring-healthcheck
+  interval: 5s
+  timeout: 3s
+  retries: 60
+  start_period: 20s
+
+services:
+  # ───────────────────────── 저장소 ─────────────────────────
+  redis:
+    image: redis:7.4-alpine
+    # 대기열 상태는 실행마다 새로 시작해요. 디스크 저장(RDB/AOF)은 꺼요 (운영과 다른 점, 결과 문서에 적어요)
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 1g }
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  kafka:
+    image: apache/kafka:4.3.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_RETENTION_HOURS: 72
+      KAFKA_HEAP_OPTS: -Xmx1g -Xms1g
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 1536m }
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  # 토픽을 미리 만들어요. 운영에서는 event_store 가 만드는데 여기서는 event_store 를 띄우지 않아요.
+  # 자동 생성에 맡기면 파티션이 1개라 운영(3개)과 달라져요.
+  kafka-init:
+    image: apache/kafka:4.3.1
+    depends_on:
+      kafka: { condition: service_healthy }
+    entrypoint: ["/opt/kafka/bin/kafka-topics.sh"]
+    command: ["--bootstrap-server", "kafka:9092", "--create", "--if-not-exists",
+              "--topic", "fqs.queue-events", "--partitions", "3", "--replication-factor", "1"]
+    restart: "no"
+
+  mysql:
+    image: mysql:8.4.13
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD 가 필요해요. loadtest/.env 를 만들어 주세요 (.env.example 참고)}
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 1g }
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 3s
+      retries: 60
+
+  # ───────────────────────── FQS 서비스 ─────────────────────────
+  eureka:
+    image: fqs/eureka:${FQS_TAG:-local}
+    command: *spring-command
+    environment:
+      # 등록 정보 캐시 갱신을 30초 → 5초로 (큐 서버 추가/제거가 빨리 보이게)
+      EUREKA_SERVER_RESPONSECACHEUPDATEINTERVALMS: "5000"
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 1g }
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD-SHELL", "curl -fs http://localhost:19090/actuator/health > /dev/null"]
+
+  auth:
+    image: fqs/auth:${FQS_TAG:-local}
+    command: *spring-command
+    environment:
+      <<: *spring-env
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY 가 필요해요. loadtest/.env 를 만들어 주세요 (.env.example 참고)}
+    depends_on:
+      eureka: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 1g }
+    healthcheck:
+      <<: *spring-healthcheck
+      # auth 는 Spring Security 가 /actuator/health 도 막아서(403) 응답이 오기만 하면 떠 있는 걸로 봐요
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:19092/actuator/health"]
+
+  user:
+    image: fqs/user:${FQS_TAG:-local}
+    command: *spring-command
+    environment:
+      <<: *spring-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/fqs?createDatabaseIfNotExist=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      SPRING_JPA_SHOW_SQL: "false"
+    depends_on:
+      eureka: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 1g }
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD-SHELL", "curl -fs http://localhost:19093/actuator/health > /dev/null"]
+
+  queue_manage:
+    image: fqs/queue_manage:${FQS_TAG:-local}
+    command: *spring-command
+    environment:
+      <<: *spring-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/queue?createDatabaseIfNotExist=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      SPRING_JPA_SHOW_SQL: "false"
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,prometheus,redisrecovery
+    networks:
+      default:
+        # 서비스 이름의 밑줄(_)은 호스트명으로 올바르지 않아서 Tomcat 이 Host 헤더를 400 으로 거절해요.
+        # Prometheus 는 이 별칭으로 수집해요.
+        aliases: [queue-manage]
+    depends_on:
+      eureka: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 1g }
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD-SHELL", "curl -fs http://localhost:19095/actuator/health > /dev/null"]
+
+  gateway:
+    image: fqs/gateway_server:${FQS_TAG:-local}
+    command: *spring-command
+    environment:
+      <<: *spring-env
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY 가 필요해요. loadtest/.env 를 만들어 주세요 (.env.example 참고)}
+      # 게이트웨이 인증 필터가 /actuator/prometheus 도 막아요(401). 관리 엔드포인트를 별도 포트로 빼면
+      # 인증 필터를 거치지 않아요. 이 포트는 호스트에 열지 않고 Prometheus 만 compose 네트워크 안에서 봐요.
+      MANAGEMENT_SERVER_PORT: "19191"
+    ports:
+      - "19091:19091" # 호스트에서 수동 확인용. k6 는 compose 네트워크 안에서 gateway:19091 로 쏴요
+    depends_on:
+      eureka: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 1g }
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD-SHELL", "curl -fs http://localhost:19191/actuator/health > /dev/null"]
+
+  # 무상태 큐 서버. 대수는 --scale queue=N 으로 바꿔요. 호스트 포트를 열지 않아요 (여러 대라 겹쳐요).
+  queue:
+    image: fqs/queue:${FQS_TAG:-local}
+    command: *spring-command
+    environment:
+      <<: *spring-env
+    depends_on:
+      eureka: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 1g }
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD-SHELL", "curl -fs http://localhost:19096/actuator/health > /dev/null"]
+
+  # ───────────────────────── 관측 ─────────────────────────
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      # k6 가 결과를 여기로 밀어 넣어요 (k6 -o experimental-prometheus-rw)
+      - --web.enable-remote-write-receiver
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 1g }
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    environment:
+      # 로컬 측정용이라 로그인 없이 봐요. 이 compose 를 인터넷에 열린 서버에 그대로 띄우지 않아요.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/fqs-loadtest.json
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512m }
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.99.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    depends_on:
+      redis: { condition: service_healthy }
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.12.0
+    command: ["--kafka.server=kafka:9092", "--kafka.version=3.9.0"]
+    depends_on:
+      kafka-init: { condition: service_completed_successfully }
+    restart: on-failure
+
+  # ───────────────────────── 부하 발생기 (필요할 때만) ─────────────────────────
+  # docker compose run --rm k6 run /scripts/s0-smoke.js
+  # CPU 상한을 걸지 않아요. 남는 코어를 다 쓰게 두고, k6 컨테이너 CPU 가 80% 를 넘는지 봐요.
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: ["k6"]
+    user: root # /data 에 queues.json 을 쓰려고요 (EC2 처럼 리눅스 호스트에서 바인드 마운트 권한 문제 방지)
+    environment:
+      BASE_URL: http://gateway:19091
+      PROMETHEUS_URL: http://prometheus:9090
+      K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
+      K6_PROMETHEUS_RW_TREND_STATS: p(50),p(95),p(99),max
+      K6_PROMETHEUS_RW_PUSH_INTERVAL: 5s
+    volumes:
+      - ./k6:/scripts:ro
+      - ./data:/data
+      - ../docs/loadtest/results:/results
+    ulimits:
+      # 연결을 많이 열어서 파일 디스크립터 한도를 올려요. 호스트가 허용하지 않으면 K6_NOFILE 로 낮춰요
+      nofile:
+        soft: ${K6_NOFILE:-65536}
+        hard: ${K6_NOFILE:-65536}
+
+  # ───────────────────────── 이미지 빌드 (필요할 때만) ─────────────────────────
+  # JDK 를 PC 에 설치하지 않아도 되도록 Gradle 컨테이너 안에서 빌드해요.
+  # docker compose --profile build run --rm image-loader
+  image-builder:
+    image: gradle:8.10.2-jdk17
+    profiles: ["build"]
+    working_dir: /work
+    environment:
+      FQS_TAG: ${FQS_TAG:-local}
+      # 모듈 build.gradle 의 jib 설정이 빌드하는 셸의 환경변수를 이미지에 그대로 굽고, 값이 없으면 빌드가 실패해요.
+      # 시크릿이 이미지에 들어가지 않도록 빈 값으로 빌드하고, 실제 값은 실행할 때 compose 가 넣어요.
+      JWT_SECRET_KEY: ""
+      MYSQL_HOST: ""
+      MYSQL_PORT: ""
+      MYSQL_USER: ""
+      MYSQL_PASSWORD: ""
+    volumes:
+      - ..:/work
+      - gradle-cache:/home/gradle/.gradle
+    # 래퍼(gradlew) 대신 이미지에 든 같은 버전의 gradle 을 써요.
+    # Windows 에서 체크아웃한 gradlew 는 줄바꿈이 CRLF 라 리눅스 컨테이너에서 실행이 안 될 수 있어서요.
+    entrypoint: ["bash", "-ec"]
+    command:
+      - |
+        for m in eureka gateway:gateway_server auth user queue_manage queue; do
+          name="$${m##*:}"
+          echo "== $$name -> fqs/$$name:$$FQS_TAG"
+          gradle --no-daemon -q ":service:$$m:jibBuildTar" "-Djib.to.image=fqs/$$name:$$FQS_TAG"
+        done
+
+  image-loader:
+    image: docker:29-cli
+    profiles: ["build"]
+    working_dir: /work
+    volumes:
+      - ..:/work:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      image-builder: { condition: service_completed_successfully }
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        for d in eureka gateway/gateway_server auth user queue_manage queue; do
+          docker load -i "service/$$d/build/jib-image.tar"
+        done
+
+volumes:
+  prometheus-data:
+  gradle-cache:

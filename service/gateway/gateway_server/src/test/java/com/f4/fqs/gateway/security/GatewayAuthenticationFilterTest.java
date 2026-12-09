@@ -14,6 +14,7 @@ import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 
+import java.net.InetSocketAddress;
 import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -198,6 +199,42 @@ class GatewayAuthenticationFilterTest {
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(exchange.getResponse().getBodyAsString().block())
                 .contains("\"success\":\"false\"", "GATEWAY_003");
+    }
+
+    @Test
+    void 관리_포트로_들어온_요청은_인증_없이_통과한다() {
+        GatewayAuthenticationFilter withMgmt =
+                new GatewayAuthenticationFilter(List.of(), JWT_SECRET, resolver, 19191);
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/actuator/prometheus")
+                .localAddress(new InetSocketAddress("127.0.0.1", 19191)).build());
+
+        withMgmt.filter(exchange, chain).block();
+
+        assertThat(forwarded.get()).isNotNull();
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+    }
+
+    @Test
+    void 관리_포트를_열어도_본_포트의_actuator_는_그대로_막는다() {
+        GatewayAuthenticationFilter withMgmt =
+                new GatewayAuthenticationFilter(List.of(), JWT_SECRET, resolver, 19191);
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/actuator/prometheus")
+                .localAddress(new InetSocketAddress("127.0.0.1", 19091)).build());
+
+        withMgmt.filter(exchange, chain).block();
+
+        assertThat(forwarded.get()).isNull();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void 관리_포트를_따로_열지_않았으면_포트와_상관없이_검사한다() {
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/actuator/prometheus")
+                .localAddress(new InetSocketAddress("127.0.0.1", 19191)).build());
+
+        filter.filter(exchange, chain).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
     private static String token(Long id, Long tenantId, String role) {

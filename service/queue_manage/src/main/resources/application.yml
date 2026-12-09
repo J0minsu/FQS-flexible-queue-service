@@ -55,6 +55,7 @@ fqs:
     admitted-ttl: 10m
   recovery:
     # Redis 가 비었는지(fqs:redis-epoch 표식 키가 없는지) 확인하는 주기. 비었으면 Kafka 재생으로 복구해요.
-    check-interval: 30s
+    # @Scheduled 에 들어가는 값이라 ISO-8601(PT30S) 이나 밀리초 숫자로 써요. Spring 6.1 은 "30s" 를 못 읽고 기동이 실패해요.
+    check-interval: PT30S
     # Kafka 재생이 이 시간 안에 안 끝나면 실패로 보고 다음 주기에 다시 시도해요.
     max-replay-time: 5m
