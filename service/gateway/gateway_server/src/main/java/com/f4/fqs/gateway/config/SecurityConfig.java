@@ -26,11 +26,13 @@ public class SecurityConfig {
     @Bean
     public SecurityWebFilterChain securityFilterChain(ServerHttpSecurity http,
                                                       @Value("${service.jwt.secret-key}") String jwtSecretKey,
-                                                      QueueAccessResolver queueAccessResolver) {
+                                                      QueueAccessResolver queueAccessResolver,
+                                                      // 관리 포트를 따로 열면(부하 테스트 compose) Prometheus 가 인증 없이 지표를 읽어요
+                                                      @Value("${management.server.port:-1}") int managementPort) {
         http
                 .csrf(ServerHttpSecurity.CsrfSpec::disable) // csrf 비활성화
                 .addFilterAt(
-                        new GatewayAuthenticationFilter(WHITE_LIST, jwtSecretKey, queueAccessResolver),
+                        new GatewayAuthenticationFilter(WHITE_LIST, jwtSecretKey, queueAccessResolver, managementPort),
                         SecurityWebFiltersOrder.HTTP_BASIC);
 
         return http.build();

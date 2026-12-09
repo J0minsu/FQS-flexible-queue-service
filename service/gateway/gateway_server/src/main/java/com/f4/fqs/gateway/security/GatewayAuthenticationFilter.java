@@ -29,6 +29,9 @@ import java.util.regex.Pattern;
  *   <li>그 외 API 는 Bearer JWT 로 인증하고, 검증된 사용자 정보를 X-User-Id / X-User-Roles / X-Tenant-Id 로 전달한다.</li>
  *   <li>클라이언트가 내부용 헤더를 위조해 보내지 못하도록 요청마다 먼저 제거한다.</li>
  *   <li>JWT 서명 키는 어떤 경우에도 하위 서비스로 전달하지 않는다.</li>
+ *   <li>관리 포트({@code management.server.port})를 따로 열었으면 그 포트로 들어온 요청은 검사하지 않는다.
+ *       WebFlux 는 관리 포트에도 이 필터를 걸어서, 없으면 Prometheus 가 /actuator/prometheus 를 401 로 못 읽는다.
+ *       관리 포트는 외부에 열지 않는 내부 포트이고, 게이트웨이 라우팅은 그 포트에 없다.</li>
  * </ul>
  */
 @Slf4j
@@ -57,17 +60,31 @@ public class GatewayAuthenticationFilter implements WebFilter {
     private final List<String> whiteList;
     private final SecretKey jwtSigningKey;
     private final QueueAccessResolver queueAccessResolver;
+    /** 따로 연 관리 포트. 0 이하면 관리 포트를 따로 열지 않은 것 (본 포트의 /actuator 는 그대로 검사해요). */
+    private final int managementPort;
 
     public GatewayAuthenticationFilter(List<String> whiteList,
                                        String base64JwtSecret,
                                        QueueAccessResolver queueAccessResolver) {
+        this(whiteList, base64JwtSecret, queueAccessResolver, -1);
+    }
+
+    public GatewayAuthenticationFilter(List<String> whiteList,
+                                       String base64JwtSecret,
+                                       QueueAccessResolver queueAccessResolver,
+                                       int managementPort) {
         this.whiteList = List.copyOf(whiteList);
         this.jwtSigningKey = Keys.hmacShaKeyFor(Base64.getDecoder().decode(base64JwtSecret));
         this.queueAccessResolver = queueAccessResolver;
+        this.managementPort = managementPort;
     }
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
+        if (isManagementPortRequest(exchange)) {
+            return chain.filter(exchange);
+        }
+
         ServerWebExchange sanitized = mutate(exchange, builder ->
                 builder.headers(h -> INTERNAL_HEADERS.forEach(h::remove)));
 
@@ -86,6 +103,11 @@ public class GatewayAuthenticationFilter implements WebFilter {
         }
 
         return authenticateByJwt(sanitized, chain);
+    }
+
+    private boolean isManagementPortRequest(ServerWebExchange exchange) {
+        java.net.InetSocketAddress local = exchange.getRequest().getLocalAddress();
+        return managementPort > 0 && local != null && local.getPort() == managementPort;
     }
 
     private Mono<Void> authenticateBySecretKey(ServerWebExchange exchange, WebFilterChain chain, long queueId) {
