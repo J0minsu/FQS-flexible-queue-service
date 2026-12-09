@@ -1,7 +1,7 @@
 package com.f4.fqs.eventStore.kafka.config;
 
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
-import com.f4.fqs.commons.kafka_common.util.CommonConstraints;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
+import com.f4.fqs.commons.kafka.KafkaTopics;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -36,7 +36,7 @@ public class ReactiveKafkaConfig {
 
         Map<String, Object> consumerOptionsMap = new HashMap<> (
                 Map.of(
-                    ConsumerConfig.GROUP_ID_CONFIG, CommonConstraints.EVENT_STORE_GROUP,
+                    ConsumerConfig.GROUP_ID_CONFIG, KafkaTopics.EVENT_STORE_GROUP,
                     ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
                     ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, CustomJsonDeserializer.class,
                     ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, Boolean.FALSE,
@@ -62,7 +62,7 @@ public class ReactiveKafkaConfig {
 
         Map<String, Object> props = new HashMap<>();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, SERVER);
-        props.put(ConsumerConfig.GROUP_ID_CONFIG, CommonConstraints.EVENT_STORE_GROUP);
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, KafkaTopics.EVENT_STORE_GROUP);
         props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, Boolean.FALSE);
         props.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 500);
         props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);

@@ -1,9 +1,9 @@
 package com.f4.fqs.eventStore.kafka.consumer;
 
 import com.f4.fqs.commons.domain.exception.BusinessException;
-import com.f4.fqs.commons.kafka_common.exception.StoreErrorCode;
-import com.f4.fqs.commons.kafka_common.message.EventType;
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
+import com.f4.fqs.eventStore.presentation.exception.StoreErrorCode;
+import com.f4.fqs.commons.kafka.message.EventType;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
 import com.f4.fqs.eventStore.application.response.QueueStatusResponse;
 import lombok.AllArgsConstructor;
 import lombok.RequiredArgsConstructor;

@@ -43,8 +43,7 @@ FQS(Flexible Queue Service)는 티켓팅 같은 대규모 트래픽용 **대기�
 | `service:event_store` | Kafka 이벤트 소비, 저장, 재발행 | WebFlux, Reactive MongoDB, Kafka Streams | 19098 |
 | `service:payment` | 결제 (docker-compose에 포함되지 않음) | Spring MVC, JPA | 19097 |
 | `common:domain` | 공통 응답, 예외, 유틸, 큐 Redis 키 규칙(`QueueRedisKeys`), `QueueStatus`, `QueueTier` | 라이브러리 | - |
-| `common:kafka_common` | Kafka 메시지 타입 (`QueueEvent`, `EventType`), 토픽 이름, 발행 지표 | 라이브러리 | - |
-| `common:kafka` / `common:reactive_kafka` | Kafka 프로듀서 (블로킹 / 리액티브) | 라이브러리 | - |
+| `common:kafka` | 큐 이벤트 계약 (`QueueEvent`, `EventType`, `KafkaTopics`)과 발행기. `QueueEventPublisher`(CompletableFuture) 하나에 `ReactiveQueueEventPublisher`(Mono 어댑터). 의존만 하면 자동 구성으로 빈이 생겨요 | 라이브러리, spring-kafka | - |
 
 서비스 내부 패키지는 `presentation`(controller, request) → `application`(service, response) → `domain` → `infrastructure`(config, repository, 외부 연동) 순서로 의존해요.
 
@@ -76,6 +75,7 @@ FQS(Flexible Queue Service)는 티켓팅 같은 대규모 트래픽용 **대기�
 
 - 큐 Redis 키를 새로 만들 때는 `QueueRedisKeys`를 거쳐요. `{queueId}` 중괄호는 Redis Cluster 해시 태그라서 한 Lua 스크립트가 같은 큐의 여러 키를 다룰 수 있어요.
 - Lua 스크립트(`service/queue/src/main/resources/scripts/`)를 고치면 `RedisServiceTest`를 로컬 Redis로 꼭 돌려 봐요. Redis가 없으면 조용히 건너뛰어서 통과한 것처럼 보여요.
+- 이벤트는 `QueueEventPublisher`/`ReactiveQueueEventPublisher`로만 보내요. `KafkaTemplate`을 직접 쓰면 발행 지표(`fqs.events.publish`)와 프로듀서 설정(acks=all, 타입 헤더 없음)이 빠져요. 요청을 실패시키면 안 되는 곳은 `publishBestEffort`, 성공을 확인해야 하는 곳(아웃박스)은 `publish`.
 - 큐 이벤트는 `QueueEvent`의 팩토리(`addQueue` 등)로 만들어요. 진입 이벤트에는 Redis가 준 `seq`를 꼭 넣어요. 없으면 Kafka 재생 복구에서 순서가 깨져요.
 - 입장(CONSUME) 이벤트는 서비스에서 직접 발행하지 않아요. `consume.lua`가 `queue:{id}:outbox`에 남기고 `AdmissionOutboxRelay`가 보내요. 직접 발행을 다시 붙이면 두 번 나가요.
 - 대기열 상태를 바꾸는 새 동작(이탈 등)을 만들면 이벤트도 발행하고 `QueueStateRebuilder`에 반영해요. 안 그러면 Redis 복구 때 그 변화가 사라져요.

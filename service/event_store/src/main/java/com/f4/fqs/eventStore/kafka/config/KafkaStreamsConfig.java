@@ -2,10 +2,10 @@ package com.f4.fqs.eventStore.kafka.config;
 
 
 import com.f4.fqs.commons.domain.exception.BusinessException;
-import com.f4.fqs.commons.kafka_common.exception.StoreErrorCode;
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
-import com.f4.fqs.commons.kafka_common.util.CommonConstraints;
-import com.f4.fqs.commons.reactive_kafka.kafka.producer.EventSourcingExecutor;
+import com.f4.fqs.eventStore.presentation.exception.StoreErrorCode;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
+import com.f4.fqs.commons.kafka.KafkaTopics;
+import com.f4.fqs.commons.kafka.publish.QueueEventPublisher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.admin.AdminClient;
@@ -43,7 +43,7 @@ public class KafkaStreamsConfig {
     private String SERVER;
 
     private final KafkaAdmin kafkaAdmin;
-    private final EventSourcingExecutor executor;
+    private final QueueEventPublisher publisher;
     private Set<String> topics = new HashSet<>();
 
     /**
@@ -53,7 +53,7 @@ public class KafkaStreamsConfig {
     @Bean
     public NewTopic queueEventsTopic(@Value("${fqs.kafka.queue-events.partitions:3}") int partitions,
                                      @Value("${fqs.kafka.queue-events.replicas:1}") short replicas) {
-        return TopicBuilder.name(CommonConstraints.QUEUE_EVENTS_TOPIC)
+        return TopicBuilder.name(KafkaTopics.QUEUE_EVENTS)
                 .partitions(partitions)
                 .replicas(replicas)
                 .config(TopicConfig.RETENTION_MS_CONFIG, String.valueOf(Duration.ofDays(3).toMillis()))
@@ -74,10 +74,10 @@ public class KafkaStreamsConfig {
             throw new BusinessException(StoreErrorCode.FAILED_SEND_EVENT);
         }
 
-        Consumed<String, QueueEvent> queueCommandConsumed = Consumed.with(Serdes.String(), new JsonSerde<>(QueueEvent.class));
+        Consumed<String, QueueEvent> queueCommandConsumed = Consumed.with(Serdes.String(), new JsonSerde<>(QueueEvent.class).ignoreTypeHeaders());
 
         KStream<String, QueueEvent> stream = streamsBuilder.stream(
-                CommonConstraints.QUEUE_EVENTS_TOPIC,
+                KafkaTopics.QUEUE_EVENTS,
                 queueCommandConsumed
         );
 
@@ -92,10 +92,8 @@ public class KafkaStreamsConfig {
                     kafkaAdmin.createOrModifyTopics(new NewTopic(queueTopic, 1, (short) 1));
                     topics.add(queueTopic);
                 }
-                // 실패는 EventSourcingExecutor 에서 로그로 남긴다. 여기서 에러 핸들러를 달아
-                // Reactor 의 onErrorDropped 경고로 새지 않게 한다.
-                executor.divideEvent(queueTopic, v)
-                        .subscribe(null, e -> { });
+                // 결과를 기다리지 않아요. 실패는 QueueEventPublisher 가 로그와 fqs.events.publish 지표로 남겨요.
+                publisher.publishTo(queueTopic, v);
             }
         );
 

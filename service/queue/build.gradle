@@ -9,8 +9,7 @@ ext {
 
 dependencies {
 	implementation project(':common:domain')
-	implementation project(':common:reactive_kafka')
-	implementation project(':common:kafka_common')
+	implementation project(':common:kafka')
 
 	implementation 'com.github.loki4j:loki-logback-appender:1.5.1' // Loki
 

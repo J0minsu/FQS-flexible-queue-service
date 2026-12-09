@@ -1,7 +1,7 @@
 package com.f4.fqs.queue.application.service;
 
 import com.f4.fqs.commons.domain.exception.BusinessException;
-import com.f4.fqs.commons.reactive_kafka.kafka.producer.EventSourcingExecutor;
+import com.f4.fqs.commons.kafka.publish.ReactiveQueueEventPublisher;
 import com.f4.fqs.queue.application.response.RankResponse;
 import com.f4.fqs.queue.presentation.exception.QueueErrorCode;
 import com.f4.fqs.queue.redis.service.RedisService;
@@ -22,7 +22,7 @@ class QueueServiceRankTest {
     @BeforeEach
     void setUp() {
         redisService = mock(RedisService.class);
-        queueService = new QueueService(redisService, mock(EventSourcingExecutor.class), mock(com.f4.fqs.queue.infrastructure.outbox.AdmissionOutboxRelay.class), 1000);
+        queueService = new QueueService(redisService, mock(ReactiveQueueEventPublisher.class), mock(com.f4.fqs.queue.infrastructure.outbox.AdmissionOutboxRelay.class), 1000);
     }
 
     @Test

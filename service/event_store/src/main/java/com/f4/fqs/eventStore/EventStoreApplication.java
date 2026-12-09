@@ -6,9 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication(
 		scanBasePackages = {
 				"com.f4.fqs.eventStore",
-				"com.f4.fqs.commons.domain",
-				"com.f4.fqs.commons.kafka_common",
-				"com.f4.fqs.commons.reactive_kafka",
+				"com.f4.fqs.commons.domain"
 		}
 )
 public class EventStoreApplication {

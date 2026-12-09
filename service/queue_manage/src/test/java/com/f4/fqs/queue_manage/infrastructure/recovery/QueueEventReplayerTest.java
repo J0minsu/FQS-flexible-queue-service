@@ -1,7 +1,7 @@
 package com.f4.fqs.queue_manage.infrastructure.recovery;
 
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
-import com.f4.fqs.commons.kafka_common.util.CommonConstraints;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
+import com.f4.fqs.commons.kafka.KafkaTopics;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -28,7 +28,7 @@ class QueueEventReplayerTest {
 
     @BeforeAll
     static void start() {
-        broker = new EmbeddedKafkaKraftBroker(1, 3, CommonConstraints.QUEUE_EVENTS_TOPIC);
+        broker = new EmbeddedKafkaKraftBroker(1, 3, KafkaTopics.QUEUE_EVENTS);
         broker.afterPropertiesSet();
     }
 
@@ -48,9 +48,9 @@ class QueueEventReplayerTest {
                 UUID u = UUID.randomUUID();
                 users.add(u);
                 QueueEvent e = QueueEvent.addQueue(7L, 42L, u, i);
-                producer.send(new ProducerRecord<>(CommonConstraints.QUEUE_EVENTS_TOPIC, e.partitionKey(), e));
+                producer.send(new ProducerRecord<>(KafkaTopics.QUEUE_EVENTS, e.partitionKey(), e));
                 QueueEvent other = QueueEvent.addQueue(8L, 43L, UUID.randomUUID(), i);
-                producer.send(new ProducerRecord<>(CommonConstraints.QUEUE_EVENTS_TOPIC, other.partitionKey(), other));
+                producer.send(new ProducerRecord<>(KafkaTopics.QUEUE_EVENTS, other.partitionKey(), other));
             }
             producer.flush();
         }

@@ -1,10 +1,10 @@
 package com.f4.fqs.queue.infrastructure.outbox;
 
 import com.f4.fqs.commons.domain.queue.QueueRedisKeys;
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
-import com.f4.fqs.commons.reactive_kafka.kafka.producer.EventSourcingExecutor;
-import io.micrometer.core.instrument.Gauge;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
+import com.f4.fqs.commons.kafka.publish.ReactiveQueueEventPublisher;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,7 +27,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicLong;
 
 import static com.f4.fqs.commons.domain.queue.QueueRedisKeys.outbox;
 import static com.f4.fqs.commons.domain.queue.QueueRedisKeys.outboxLock;
@@ -51,7 +50,7 @@ import static com.f4.fqs.commons.domain.queue.QueueRedisKeys.outboxLock;
 @Component
 public class AdmissionOutboxRelay {
 
-    public static final String PENDING_METRIC = "fqs.outbox.pending";
+    public static final String PENDING_METRIC = OutboxMetrics.PENDING;
 
     private static final RedisScript<Long> UNLOCK = RedisScript.of(
             "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0", Long.class);
@@ -60,31 +59,27 @@ public class AdmissionOutboxRelay {
             "if redis.call('EXISTS', KEYS[1]) == 1 and redis.call('XLEN', KEYS[1]) == 0 then return redis.call('DEL', KEYS[1]) end return 0", Long.class);
 
     private final ReactiveRedisTemplate<String, String> redis;
-    private final EventSourcingExecutor executor;
+    private final ReactiveQueueEventPublisher publisher;
     private final int batchSize;
     private final Duration lockTtl;
-    private final AtomicLong pending = new AtomicLong();
+    private final OutboxMetrics metrics;
 
     @Autowired
     public AdmissionOutboxRelay(ReactiveRedisTemplate<String, String> redis,
-                                EventSourcingExecutor executor,
+                                ReactiveQueueEventPublisher publisher,
                                 @Value("${fqs.outbox.batch-size:500}") int batchSize,
                                 @Value("${fqs.outbox.lock-ttl:30s}") Duration lockTtl,
                                 ObjectProvider<MeterRegistry> meterRegistry) {
-        this(redis, executor, batchSize, lockTtl, meterRegistry.getIfAvailable());
+        this(redis, publisher, batchSize, lockTtl, meterRegistry.getIfAvailable());
     }
 
-    public AdmissionOutboxRelay(ReactiveRedisTemplate<String, String> redis, EventSourcingExecutor executor,
+    public AdmissionOutboxRelay(ReactiveRedisTemplate<String, String> redis, ReactiveQueueEventPublisher publisher,
                                 int batchSize, Duration lockTtl, MeterRegistry meterRegistry) {
         this.redis = redis;
-        this.executor = executor;
+        this.publisher = publisher;
         this.batchSize = batchSize;
         this.lockTtl = lockTtl;
-        if (meterRegistry != null) {
-            Gauge.builder(PENDING_METRIC, pending, AtomicLong::get)
-                    .description("아직 Kafka 로 못 보낸 입장 이벤트 수 (마지막 sweep 기준)")
-                    .register(meterRegistry);
-        }
+        this.metrics = new OutboxMetrics(meterRegistry);
     }
 
     /**
@@ -102,6 +97,7 @@ public class AdmissionOutboxRelay {
                             .flatMap(sent -> redis.execute(UNLOCK, List.of(outboxLock(queueId)), List.of(token)).then(Mono.just(sent))))
                 .onErrorResume(e -> {
                     // 잠금은 TTL 로 풀려요. 남은 항목은 다음 sweep 이 다시 보내요.
+                    metrics.drainFailed();
                     log.warn("Outbox drain failed for queue {} :: {}", queueId, e.toString());
                     return Mono.just(0);
                 });
@@ -113,26 +109,58 @@ public class AdmissionOutboxRelay {
      */
     @Scheduled(fixedDelayString = "${fqs.outbox.sweep-interval-ms:5000}", initialDelayString = "${fqs.outbox.sweep-interval-ms:5000}")
     public Mono<Long> sweep() {
-        return redis.scan(ScanOptions.scanOptions().match(QueueRedisKeys.OUTBOX_SCAN_PATTERN).count(1000).build())
-                .map(QueueRedisKeys::queueIdOfOutbox)
-                .filter(queueId -> queueId >= 0)
-                .distinct()
-                .flatMap(queueId -> drain(queueId).then(redis.opsForStream().size(outbox(queueId))), 4)
-                .reduce(0L, Long::sum)
-                .doOnNext(left -> {
-                    pending.set(left);
-                    if (left > 0) {
-                        log.warn("Outbox still has {} admission events not yet published to Kafka", left);
-                    }
-                })
-                .onErrorResume(e -> {
-                    log.warn("Outbox sweep failed :: {}", e.toString());
-                    return Mono.empty();
-                });
+        return Mono.defer(() -> {
+            Timer.Sample sample = metrics.startSweep();
+            return redis.scan(ScanOptions.scanOptions().match(QueueRedisKeys.OUTBOX_SCAN_PATTERN).count(1000).build())
+                    .map(QueueRedisKeys::queueIdOfOutbox)
+                    .filter(queueId -> queueId >= 0)
+                    .distinct()
+                    .flatMap(queueId -> drain(queueId).then(backlogOf(queueId)), 4)
+                    .reduce(Backlog.EMPTY, Backlog::plus)
+                    .doOnNext(left -> {
+                        metrics.backlog(left.size(), left.oldestMillis());
+                        if (left.size() > 0) {
+                            log.warn("Outbox still has {} admission events not yet published to Kafka (oldest {} ms ago)",
+                                    left.size(), System.currentTimeMillis() - left.oldestMillis());
+                        }
+                    })
+                    .map(Backlog::size)
+                    .doOnError(e -> metrics.sweepFailed())
+                    .doFinally(signal -> metrics.sweepFinished(sample))
+                    .onErrorResume(e -> {
+                        log.warn("Outbox sweep failed :: {}", e.toString());
+                        return Mono.empty();
+                    });
+        });
     }
 
     public long lastPendingCount() {
-        return pending.get();
+        return metrics.pending();
+    }
+
+    /** 큐 하나에 남은 항목 수와 가장 오래된 항목 시각. 스트림 항목 ID 앞부분이 Redis 가 넣은 시각(ms)이에요. */
+    private Mono<Backlog> backlogOf(long queueId) {
+        String key = outbox(queueId);
+        return redis.opsForStream().size(key)
+                .flatMap(size -> size == 0
+                        ? Mono.just(Backlog.EMPTY)
+                        : redis.opsForStream().range(key, Range.unbounded(), Limit.limit().count(1))
+                            .next()
+                            .map(first -> new Backlog(size, first.getId().getTimestamp()))
+                            .defaultIfEmpty(new Backlog(size, 0)));
+    }
+
+    /** @param oldestMillis 가장 오래된 항목 시각(epoch ms). 항목이 없으면 0 */
+    record Backlog(long size, long oldestMillis) {
+        static final Backlog EMPTY = new Backlog(0, 0);
+
+        Backlog plus(Backlog other) {
+            long oldest;
+            if (oldestMillis == 0) oldest = other.oldestMillis;
+            else if (other.oldestMillis == 0) oldest = oldestMillis;
+            else oldest = Math.min(oldestMillis, other.oldestMillis);
+            return new Backlog(size + other.size, oldest);
+        }
     }
 
     /** 같은 아웃박스 항목은 몇 번을 보내도 같은 eventId 예요. */
@@ -167,10 +195,11 @@ public class AdmissionOutboxRelay {
             event = toEvent(queueId, record);
         } catch (RuntimeException e) {
             // 형식이 깨진 항목은 몇 번을 해도 못 보내요. 남겨 두면 매번 다시 읽으니 로그를 남기고 지워요.
+            metrics.dropped();
             log.error("Dropping malformed outbox entry {} of queue {} :: {} / cause: {}", record.getId(), queueId, record.getValue(), e.toString());
             return Mono.just(record.getId());
         }
-        return executor.publishQueueEvent(event)
+        return publisher.publish(event)
                 .thenReturn(record.getId())
                 .onErrorResume(e -> Mono.empty());
     }

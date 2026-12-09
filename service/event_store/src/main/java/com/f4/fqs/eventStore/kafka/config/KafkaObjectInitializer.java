@@ -1,6 +1,6 @@
 package com.f4.fqs.eventStore.kafka.config;
 
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;

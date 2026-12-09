@@ -1,10 +1,13 @@
 package com.f4.fqs.queue.application.service;
 
-import com.f4.fqs.commons.kafka_common.message.EventType;
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
-import com.f4.fqs.commons.kafka_common.metric.EventPublishMetrics;
-import com.f4.fqs.commons.reactive_kafka.kafka.producer.EventSourcingExecutor;
-import com.f4.fqs.commons.reactive_kafka.kafka.producer.ProducerService;
+import com.f4.fqs.commons.kafka.message.EventType;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
+import com.f4.fqs.commons.kafka.publish.EventPublishMetrics;
+import com.f4.fqs.commons.kafka.publish.ReactiveQueueEventPublisher;
+import com.f4.fqs.commons.kafka.publish.EventSender;
+import com.f4.fqs.commons.kafka.publish.QueueEventPublisher;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import com.f4.fqs.queue.infrastructure.outbox.AdmissionOutboxRelay;
 import com.f4.fqs.queue.redis.service.RedisService;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,14 +43,14 @@ class QueueServiceEventTest {
     void setUp() {
         redisService = mock(RedisService.class);
         // 뒤쪽 사용자의 발행이 먼저 끝나도록 지연을 거꾸로 준다 (응답 순서 유지 확인용)
-        ProducerService producer = (topic, key, message) -> Mono.delay(Duration.ofMillis(published.size() % 2 == 0 ? 50 : 1))
-                .doOnSubscribe(s -> {
-                    published.add(message);
-                    keys.add(topic + "|" + key);
-                })
-                .then();
+        EventSender sender = (topic, key, message) -> {
+            long delayMs = published.size() % 2 == 0 ? 50 : 1;
+            published.add(message);
+            keys.add(topic + "|" + key);
+            return CompletableFuture.runAsync(() -> { }, CompletableFuture.delayedExecutor(delayMs, TimeUnit.MILLISECONDS));
+        };
         outboxRelay = mock(AdmissionOutboxRelay.class);
-        queueService = new QueueService(redisService, new EventSourcingExecutor(producer, Duration.ofSeconds(1), new EventPublishMetrics(null)), outboxRelay, 1000);
+        queueService = new QueueService(redisService, new ReactiveQueueEventPublisher(new QueueEventPublisher(sender, new EventPublishMetrics(null)), Duration.ofSeconds(1)), outboxRelay, 1000);
     }
 
     @Test

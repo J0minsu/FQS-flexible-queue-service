@@ -74,7 +74,11 @@ C를 고른 이유: 실제로 자주 나는 장애는 "Kafka가 잠깐 안 됨(�
 4. **지우기.** 브로커 ack를 받은 항목만 `XDEL`해요. 실패한 항목은 그대로 남아요. 비면 스트림 키를 지워요(확인과 삭제를 Lua 하나로).
 5. **동시 실행 방지.** 같은 큐를 두 곳이 동시에 비우지 않게 `queue:{id}:outbox-lock`을 `SET NX PX 30s`로 잡아요. 잠겨 있으면 건너뛰어요(다른 쪽이 보내는 중). 잠금 해제는 토큰 비교 Lua라 남의 잠금을 풀지 않아요.
 6. **멱등성.** eventId = `UUID.nameUUIDFromBytes("fqs-outbox:{queueId}:{스트림 항목 ID}")`, 시각도 Redis에 기록된 값이에요. "보냈는데 ack가 유실돼서 또 보냄"이 일어나도 eventId가 같아서 `QueueStateRebuilder`가 한 번만 반영해요.
-7. **지표.** `fqs.outbox.pending`(마지막 sweep에서 남은 항목 수)에 알림을 걸어요. 0이 아닌 채로 오래 있으면 Kafka가 계속 안 되는 거예요. `fqs.events.publish{result=failure}`는 이제 "재시도 중인 실패"도 세서, 실패가 있어도 pending이 0으로 돌아오면 유실은 없는 거예요.
+7. **지표.** 알림은 `prometheus/rules/fqs-events.yml`에 있어요.
+   - `fqs.outbox.oldest.age`: 가장 오래 못 보낸 항목의 나이. 1분 넘게 유지되면 알림(`FqsOutboxBacklogStale`). 개수(`fqs.outbox.pending`)보다 이게 나은 이유는 "몇 건이 밀렸나"보다 "얼마나 오래 Kafka가 안 되나"가 위험도에 맞기 때문이에요. 지금 시각 기준으로 계산해서 sweep이 멈춰도 값이 자라요.
+   - `fqs.outbox.dropped`: 형식이 깨져 버린 항목. 복구 때 빠지는 이벤트라 한 건이라도 알림.
+   - `fqs.outbox.errors{stage}`: 릴레이의 Redis 작업 실패. `fqs.outbox.sweep`(Timer)의 count가 5분간 안 오르면 sweep이 멈춘 거예요.
+   - `fqs.events.publish{result=failure}`는 "재시도 중인 실패"도 세서, 실패가 있어도 `oldest.age`가 0으로 돌아오면 유실은 없는 거예요. `exception` 태그로 원인(브로커 타임아웃, 직렬화 등)을 나눠 봐요.
 
 ### 아웃박스의 트레이드오프
 

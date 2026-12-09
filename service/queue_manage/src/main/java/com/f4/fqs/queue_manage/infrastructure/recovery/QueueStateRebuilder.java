@@ -1,6 +1,6 @@
 package com.f4.fqs.queue_manage.infrastructure.recovery;
 
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
 
 import java.time.Duration;
 import java.time.Instant;

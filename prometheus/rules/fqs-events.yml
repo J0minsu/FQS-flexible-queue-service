@@ -1,0 +1,53 @@
+# 큐 이벤트(Kafka) 발행과 입장 이벤트 아웃박스 알림 규칙.
+# 지표 정의: common/kafka 의 EventPublishMetrics, service/queue 의 OutboxMetrics.
+# Alertmanager 가 없어도 Prometheus UI 의 Alerts 탭에서 상태(Pending/Firing)를 볼 수 있어요.
+groups:
+  - name: fqs-events
+    rules:
+      # 발행 실패가 계속 나는 중. 실패해도 요청은 성공시키므로(결정 로그) 이게 유일한 신호예요.
+      # 입장(CONSUME) 이벤트는 아웃박스가 다시 보내지만, 진입(ADD)/시작/종료 이벤트는 실패하면 그대로 빠져요.
+      - alert: FqsEventPublishFailing
+        expr: sum by (job, type, exception) (rate(fqs_events_publish_seconds_count{result="failure"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: {{ $labels.type }} 이벤트 Kafka 발행이 5분 넘게 실패 중 ({{ $labels.exception }})"
+
+      # 브로커 ack 가 느려지는 중. 큐 서버 요청은 2초 타임아웃으로 끊기니 그 전에 알아채려고요.
+      - alert: FqsEventPublishSlow
+        expr: |
+          sum by (job) (rate(fqs_events_publish_seconds_bucket{le="0.5"}[5m]))
+            / sum by (job) (rate(fqs_events_publish_seconds_count[5m])) < 0.95
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: Kafka 발행의 5% 넘게가 500ms 보다 느림"
+
+      # 아직 Kafka 로 못 보낸 입장 이벤트가 1분 넘게 묵음 = Kafka 장애이거나 릴레이가 멈춤.
+      # 이 상태에서 Redis 까지 잃으면 그 사람들은 복구 뒤 다시 입장할 수 있어요 (redis-recovery.md).
+      - alert: FqsOutboxBacklogStale
+        expr: max by (job) (fqs_outbox_oldest_age_seconds) > 60
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }}: 입장 이벤트가 {{ $value | humanizeDuration }} 째 Kafka 로 못 나감"
+
+      # 형식이 깨져 버린 아웃박스 항목. 복구 때 빠지는 이벤트라 한 건이라도 보여야 해요.
+      - alert: FqsOutboxEntryDropped
+        expr: increase(fqs_outbox_dropped_total[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }}: 아웃박스 항목 {{ $value }} 건을 형식 오류로 버림"
+
+      # sweep 이 5분 동안 한 번도 안 돎 (기본 5초 주기). 스케줄러가 멈추면 적체 지표도 갱신이 안 돼요.
+      - alert: FqsOutboxSweepStopped
+        expr: increase(fqs_outbox_sweep_seconds_count[5m]) == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: 아웃박스 sweep 이 5분째 돌지 않음"
