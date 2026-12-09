@@ -144,7 +144,7 @@
 | F9 | 🔧 | 상태 코드 기반 예외 계층 (`FQSAuthException`, `FQSQueueClosedException`, `FQSRateLimitedException`) | A10 | M | 남음 | P2 | 예약제에서 거절 사유가 늘어나요 |
 | F10 | 🧩 | 순번 상태 객체 + `awaitAdmission` 폴링 헬퍼 | C8, C9 | M | 남음 | P2 | 고객 코드가 훨씬 단순해져요 |
 | F11 | 🔧 | `java-sdk`를 코어로, `spring-sdk`가 감싸게 (복붙 제거) | - | M | 남음 | P2 | |
-| F12 | 🧹 | 버전 뒤섞임, 배포 경로와 서비스 레포 서브모듈이 원래 레포(`kimgunwooo`)를 가리킴 | - | S | 남음 | P2 | |
+| F12 ✅ | 🧹 | 버전 뒤섞임, 배포 경로와 서비스 레포 서브모듈이 원래 레포(`kimgunwooo`)를 가리킴 | - | S | 남음 | P2 | 좌표 `com.github.J0minsu.FQS-sdk:{java-sdk,spring-sdk}:{태그}`, 버전은 태그를 따라가요 |
 | F13 | 🔧 | 식별자를 큐 이름에서 `queueId`로 | C1 | S | 남음 | P2 | B 결정(부록)에 따라 |
 
 ## G. 문서, 관측, 기타
@@ -190,6 +190,7 @@
 | 멀티 큐 전환 (C1, C3~C7), 상태 머신 (B2), Redis 메타 등록 (B10, B12), secret 해시 + 게이트웨이 단일 라우트 (A4, B11, A12), 응답 오타 (B14). B3~B9, B16 은 코드째 삭제 🗑️ | PR #7 |
 | README 새로 쓰기 (G2, G3), 문서 상태 갱신 | PR #8 |
 | SDK: `serverUrl`, 시작 시 키 확인, 상태 코드, 타임아웃, 테스트 (F1~F5) | FQS-sdk PR #1 |
+| SDK 배포 경로를 `J0minsu/FQS-sdk` 로, 서브모듈 URL (F12) | FQS-sdk PR #5, `.gitmodules` |
 
 ---
 
