@@ -156,9 +156,12 @@
 | G3 ✅ | 🧹 | `README-kr.md` 링크가 없는 브랜치를 가리킴, 그림 경로 깨짐 | docs | - | S | 남음 | P1 | G2와 같이 |
 | G4 ✅ | 🧹 | payment yml에 카카오 dev 어드민 키 커밋 | payment | - | S | 남음 | **P0** | A1과 같은 종류의 노출. 키 폐기 + 환경변수 |
 | G5 | 🔧 | payment를 빌드에서 뺄지 (다른 기능과 연결 없음, 게이트웨이 라우트도 없음) | payment | - | S | 남음 | P3 | 요금 모델이 정해질 때까지 보류 |
-| G6 | 🔧 | Prometheus가 큐 서버 메트릭을 수집 못함 (고정 포트 목록) | 인프라 | H1 | S | 대체 | P2 | k8s에서 Pod 자동 수집으로 |
+| G6 | 🔧 | Prometheus가 큐 서버 메트릭을 수집 못함 (고정 포트 목록) | 인프라 | H1 | S | 대체 | P2 | k8s에서 Pod 자동 수집으로. 부하 테스트 compose 에서는 `dns_sd_configs` 로 해결 (`loadtest/prometheus/prometheus.yml`) |
 | G7 | 🧹 | dev compose와 `DockerCommands`에 외부 네트워크 이름 하드코딩 | 인프라 | - | - | 사라짐 | ⛔ | B10, H1에서 정리 |
 | G8 | 🧩 | 부하 테스트와 결과 (README의 "대규모 트래픽" 주장의 근거). 계획: [loadtest/plan.md](./loadtest/plan.md) | 전체 | C3 | M | - | P2 | 포트폴리오에서 가장 설득력 있는 자료가 돼요 |
+| G9 | 🧹 | 모듈 `build.gradle` 의 jib 설정이 빌드하는 셸의 환경변수(`JWT_SECRET_KEY`, `MYSQL_PASSWORD` 등)를 이미지에 그대로 구워요. 값이 없으면 빌드가 실패하고, 있으면 시크릿이 이미지 레이어에 남아요 | 전체 | - | S | 남음 | P1 | jib `environment` 블록을 지우고 실행 시 주입만. 부하 테스트 빌드는 빈 값으로 우회 중 |
+| G10 | 🔧 | k6 `experimental-prometheus-rw` 출력이 v3 에서 빠질 예정 (2.4.0 에서 경고) | loadtest | - | S | - | P3 | k6 v3 로 올릴 때 OpenTelemetry 출력 + Prometheus OTLP 수신으로 |
+| G11 | 🔧 | 서비스가 실제로 기동하는지 보는 테스트가 CI 에 없어요. 큐 서버(Redis 템플릿 빈 2개)와 queue_manage(`@Scheduled` 의 "10s")가 기동 실패하는 걸 부하 테스트 환경을 띄우다 발견했어요 | 전체 | - | M | - | P2 | CI 에서 loadtest compose 를 띄워 S0 스모크를 돌리는 잡 |
 
 ## H. 인프라, k8s, 클라우드
 

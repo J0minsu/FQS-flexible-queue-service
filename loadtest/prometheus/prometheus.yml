@@ -1,0 +1,49 @@
+# 부하 테스트 전용 Prometheus 설정 (docs/loadtest/plan.md 6장).
+#
+# 기존 prometheus/prometheus.yml 은 host.docker.internal:19096 처럼 고정 주소만 봐서
+# 호스트 포트가 없고 여러 대인 큐 서버 지표를 못 모았어요 (백로그 G6).
+# 여기서는 Docker 내장 DNS 에 서비스 이름(queue)을 물어서 나오는 모든 컨테이너 IP 를 수집해요.
+# --scale queue=2 로 늘리면 새 컨테이너가 다음 DNS 조회(refresh_interval) 때 자동으로 붙어요.
+
+global:
+  # 부하 테스트는 몇 분짜리 단계라 15초면 너무 성겨요
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  - job_name: queue
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: [queue]
+        type: A
+        port: 19096
+        refresh_interval: 5s
+
+  - job_name: gateway
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: [gateway]
+        type: A
+        # 관리 포트 (compose 의 MANAGEMENT_SERVER_PORT). 19091 의 /actuator 는 게이트웨이 인증 필터가 막아요
+        port: 19191
+        refresh_interval: 5s
+
+  - job_name: queue_manage
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["queue-manage:19095"]  # 밑줄 없는 네트워크 별칭 (compose 참고)
+
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+
+  - job_name: kafka
+    static_configs:
+      - targets: ["kafka-exporter:9308"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
