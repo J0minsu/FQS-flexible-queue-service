@@ -1,8 +1,8 @@
 package com.f4.fqs.queue.application.service;
 
 import com.f4.fqs.commons.domain.exception.BusinessException;
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
-import com.f4.fqs.commons.reactive_kafka.kafka.producer.EventSourcingExecutor;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
+import com.f4.fqs.commons.kafka.publish.ReactiveQueueEventPublisher;
 import com.f4.fqs.queue.application.response.RankResponse;
 import com.f4.fqs.queue.infrastructure.outbox.AdmissionOutboxRelay;
 import com.f4.fqs.queue.presentation.exception.QueueErrorCode;
@@ -22,16 +22,16 @@ import java.util.UUID;
 public class QueueService {
 
     private final RedisService redisService;
-    private final EventSourcingExecutor executor;
+    private final ReactiveQueueEventPublisher eventPublisher;
     private final AdmissionOutboxRelay outboxRelay;
     private final int maxConsumeSize;
 
     public QueueService(RedisService redisService,
-                        EventSourcingExecutor executor,
+                        ReactiveQueueEventPublisher eventPublisher,
                         AdmissionOutboxRelay outboxRelay,
                         @Value("${fqs.queue.max-consume-size:1000}") int maxConsumeSize) {
         this.redisService = redisService;
-        this.executor = executor;
+        this.eventPublisher = eventPublisher;
         this.outboxRelay = outboxRelay;
         this.maxConsumeSize = maxConsumeSize;
     }
@@ -43,7 +43,7 @@ public class QueueService {
         // 진입이 거절되면(상한, 상태) 에러가 그대로 올라가고 이벤트는 발행하지 않아요.
         // seq 는 Redis 가 매긴 번호예요. 이벤트에 같이 실어야 Kafka 재생으로 원래 순서를 복구할 수 있어요.
         return redisService.lineUp(queueId, userId)
-                .flatMap(seq -> executor.createEvent(QueueEvent.addQueue(tenantId, queueId, userId, seq)))
+                .flatMap(seq -> eventPublisher.publishBestEffort(QueueEvent.addQueue(tenantId, queueId, userId, seq)))
                 .thenReturn(userId.toString());
     }
 

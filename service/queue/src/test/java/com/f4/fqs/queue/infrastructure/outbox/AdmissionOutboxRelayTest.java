@@ -1,11 +1,16 @@
 package com.f4.fqs.queue.infrastructure.outbox;
 
 import com.f4.fqs.commons.domain.queue.QueueRedisKeys;
-import com.f4.fqs.commons.kafka_common.message.EventType;
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
-import com.f4.fqs.commons.kafka_common.metric.EventPublishMetrics;
-import com.f4.fqs.commons.reactive_kafka.kafka.producer.EventSourcingExecutor;
-import com.f4.fqs.commons.reactive_kafka.kafka.producer.ProducerService;
+import com.f4.fqs.commons.kafka.message.EventType;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
+import com.f4.fqs.commons.kafka.publish.EventPublishMetrics;
+import com.f4.fqs.commons.kafka.publish.ReactiveQueueEventPublisher;
+import com.f4.fqs.commons.kafka.publish.EventSender;
+import com.f4.fqs.commons.kafka.publish.QueueEventPublisher;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.springframework.data.redis.connection.stream.RecordId;
+import org.springframework.data.redis.connection.stream.StreamRecords;
 import com.f4.fqs.queue.application.service.QueueService;
 import com.f4.fqs.queue.redis.service.RedisService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -58,6 +63,10 @@ class AdmissionOutboxRelayTest {
     private AdmissionOutboxRelay relay;
     private QueueService queueService;
 
+    private ReactiveQueueEventPublisher publisher(EventSender sender) {
+        return new ReactiveQueueEventPublisher(new QueueEventPublisher(sender, metrics), Duration.ofSeconds(1));
+    }
+
     @BeforeAll
     static void connect() {
         factory = new LettuceConnectionFactory(
@@ -84,15 +93,17 @@ class AdmissionOutboxRelayTest {
     @BeforeEach
     void setUp() {
         redis.execute(c -> c.serverCommands().flushDb()).blockLast();
-        ProducerService producer = (topic, key, message) -> Mono.defer(() -> {
+        EventSender sender = (topic, key, message) -> {
             if (!kafkaUp.get() || failingUsers.contains(message.userId())) {
-                return Mono.error(new IllegalStateException("broker unavailable"));
+                return CompletableFuture.failedFuture(new IllegalStateException("broker unavailable"));
             }
             delivered.add(message);
-            return ackLost.get() ? Mono.error(new IllegalStateException("ack timeout")) : Mono.empty();
-        });
+            return ackLost.get()
+                    ? CompletableFuture.failedFuture(new IllegalStateException("ack timeout"))
+                    : CompletableFuture.completedFuture(null);
+        };
         metrics = new EventPublishMetrics(null);
-        EventSourcingExecutor executor = new EventSourcingExecutor(producer, Duration.ofSeconds(1), metrics);
+        ReactiveQueueEventPublisher executor = publisher(sender);
         meterRegistry = new SimpleMeterRegistry();
         redisService = new RedisService(redis, Duration.ofMinutes(10));
         relay = new AdmissionOutboxRelay(redis, executor, 500, Duration.ofSeconds(30), meterRegistry);
@@ -160,6 +171,28 @@ class AdmissionOutboxRelayTest {
         assertThat(deliveredConsumes()).containsExactlyInAnyOrderElementsOf(users);
         assertThat(redis.hasKey(QueueRedisKeys.outbox(QUEUE)).block()).isFalse();
         assertThat(meterRegistry.get(AdmissionOutboxRelay.PENDING_METRIC).gauge().value()).isZero();
+        // sweep 이 돌 때마다 Timer 가 올라요. 이게 멈추면 릴레이가 멈춘 거예요.
+        assertThat(meterRegistry.get(OutboxMetrics.SWEEP).timer().count()).isEqualTo(2);
+    }
+
+    @Test
+    void 못_보낸_항목이_있으면_가장_오래된_항목의_나이를_지표로_남기고_비면_0으로_돌아온다() {
+        kafkaUp.set(false);
+        // 스트림 항목 ID 의 앞부분이 생성 시각(ms)이에요. 아주 오래된 항목을 직접 넣어요.
+        redis.opsForStream().add(StreamRecords.newRecord()
+                .in(QueueRedisKeys.outbox(QUEUE))
+                .withId(RecordId.of("1000-0"))
+                .ofMap(Map.of("type", "CONSUME_QUEUE", "userId", UUID.randomUUID().toString(),
+                        "tenantId", String.valueOf(TENANT), "at", "1000"))).block();
+
+        relay.sweep().block();
+
+        double ageSeconds = meterRegistry.get(OutboxMetrics.OLDEST_AGE).timeGauge().value(TimeUnit.SECONDS);
+        assertThat(ageSeconds).isGreaterThan(Duration.ofDays(365).toSeconds());
+
+        kafkaUp.set(true);
+        relay.sweep().block();
+        assertThat(meterRegistry.get(OutboxMetrics.OLDEST_AGE).timeGauge().value(TimeUnit.SECONDS)).isZero();
     }
 
     @Test
@@ -215,10 +248,10 @@ class AdmissionOutboxRelayTest {
 
     @Test
     void 한_번에_읽는_양보다_많이_쌓여도_끝까지_비운다() {
-        relay = new AdmissionOutboxRelay(redis, new EventSourcingExecutor((t, k, m) -> {
+        relay = new AdmissionOutboxRelay(redis, publisher((t, k, m) -> {
             delivered.add(m);
-            return Mono.empty();
-        }, Duration.ofSeconds(1), metrics), 2, Duration.ofSeconds(30), (io.micrometer.core.instrument.MeterRegistry) null);
+            return CompletableFuture.completedFuture(null);
+        }), 2, Duration.ofSeconds(30), (io.micrometer.core.instrument.MeterRegistry) null);
         lineUp(5);
         redisService.consume(TENANT, QUEUE, 5).block();
 
@@ -233,6 +266,8 @@ class AdmissionOutboxRelayTest {
         assertThat(relay.drain(QUEUE).block()).isEqualTo(1);
         assertThat(delivered).isEmpty();
         assertThat(redis.hasKey(QueueRedisKeys.outbox(QUEUE)).block()).isFalse();
+        // 버린 항목은 복구 때 빠지는 이벤트라 지표로 꼭 보여요.
+        assertThat(meterRegistry.get(OutboxMetrics.DROPPED).counter().count()).isEqualTo(1.0);
     }
 
     @Test

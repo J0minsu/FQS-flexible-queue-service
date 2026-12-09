@@ -1,7 +1,7 @@
 package com.f4.fqs.queue_manage.application.service;
 
-import com.f4.fqs.commons.kafka.producer.EventSourcingExecutor;
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
+import com.f4.fqs.commons.kafka.publish.QueueEventPublisher;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -10,13 +10,13 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class KafkaService {
 
-    private final EventSourcingExecutor executor;
+    private final QueueEventPublisher publisher;
 
     public void startQueueCommand(Long tenantId, long queueId) {
-        executor.createEvent(QueueEvent.startQueue(tenantId, queueId));
+        publisher.publishBestEffort(QueueEvent.startQueue(tenantId, queueId));
     }
 
     public void endQueueCommand(Long tenantId, long queueId) {
-        executor.createEvent(QueueEvent.endQueue(tenantId, queueId));
+        publisher.publishBestEffort(QueueEvent.endQueue(tenantId, queueId));
     }
 }

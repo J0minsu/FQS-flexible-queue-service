@@ -2,8 +2,8 @@ package com.f4.fqs.queue_manage.infrastructure.recovery;
 
 import com.f4.fqs.commons.domain.queue.QueueRedisKeys;
 import com.f4.fqs.commons.domain.queue.QueueStatus;
-import com.f4.fqs.commons.kafka_common.message.EventType;
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
+import com.f4.fqs.commons.kafka.message.EventType;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
 import com.f4.fqs.queue_manage.domain.model.Queue;
 import com.f4.fqs.queue_manage.infrastructure.redis.QueueRedisRegistry;
 import com.f4.fqs.queue_manage.infrastructure.repository.QueueRepository;

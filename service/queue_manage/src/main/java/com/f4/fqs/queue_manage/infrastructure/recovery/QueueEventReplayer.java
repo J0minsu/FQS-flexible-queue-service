@@ -1,7 +1,7 @@
 package com.f4.fqs.queue_manage.infrastructure.recovery;
 
-import com.f4.fqs.commons.kafka_common.message.QueueEvent;
-import com.f4.fqs.commons.kafka_common.util.CommonConstraints;
+import com.f4.fqs.commons.kafka.message.QueueEvent;
+import com.f4.fqs.commons.kafka.KafkaTopics;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -41,7 +41,7 @@ public class QueueEventReplayer {
     /** 이벤트를 파티션 순서대로 sink 에 넘겨요. 같은 큐는 같은 파티션이라 큐 안의 순서는 지켜져요. */
     public void replay(Consumer<QueueEvent> sink) {
         try (KafkaConsumer<String, QueueEvent> consumer = new KafkaConsumer<>(consumerProps())) {
-            List<PartitionInfo> infos = consumer.partitionsFor(CommonConstraints.QUEUE_EVENTS_TOPIC, Duration.ofSeconds(10));
+            List<PartitionInfo> infos = consumer.partitionsFor(KafkaTopics.QUEUE_EVENTS, Duration.ofSeconds(10));
             if (infos == null || infos.isEmpty()) {
                 return; // 토픽이 아직 없으면 복구할 이벤트도 없어요.
             }

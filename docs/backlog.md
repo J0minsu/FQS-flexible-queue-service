@@ -117,7 +117,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | E1 ✅ | 🔧 | 토픽 `event` → `fqs.queue-events`, 키 `"event"` 고정 → `{tenantId}:{queueId}`, 보존 3일 | common, queue, queue_manage | A3, C1 | M | 남음 | P2 | 지금은 모든 이벤트가 한 파티션으로 몰려요 |
 | E2 ✅ | 🔧 | 이벤트 스키마에 `tenantId`, `queueId`, 이벤트 ID, `Instant` 시각 | common | A3 | S | 남음 | P2 | E1과 같이. 진입 이벤트에 `seq`도 추가 (Redis 복구용) |
-| E3 | 🔧 | `common/kafka`와 `common/reactive_kafka` 통합, `BusinessException` 등 복붙 제거 | common | - | M | 남음 | P2 | `BusinessException`이 두 종류라 예외 핸들러가 못 잡을 수 있는 잠재 버그 |
+| E3 ✅ | 🔧 | `common/kafka`와 `common/reactive_kafka` 통합, `BusinessException` 등 복붙 제거 | common | - | M | 남음 | P2 | `BusinessException`이 두 종류라 예외 핸들러가 못 잡을 수 있는 잠재 버그. `common:kafka` 하나(자동 구성)로 합치고 발행·아웃박스 지표와 Prometheus 알림 규칙을 붙임 |
 | E4 | 🧩 | event_store 재작성: 아카이브 컨슈머 (`{tenant}/{queue}/{date}.jsonl`, `END_QUEUE`에 마감 + gzip, `ArchiveStorage`) | event_store | E1, B1 | L | - | P2 | 결정된 방향과 지금 코드가 정반대 |
 | E5 | 🧩 | Kafka Streams 통계: 큐별 분당 진입 수, 예상 대기 시간 → Redis | event_store | E1 | M | - | P2 | 대기 화면의 예상 대기 시간(C10) 재료 |
 | E6 | 🧩 | 리포트 다운로드 API (요약 CSV + jsonl.gz, tenant 검증, 1년 보관) | event_store | E4 | M | - | P2 | 고객에게 보이는 기능 |
