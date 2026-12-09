@@ -162,6 +162,8 @@
 | G9 | 🧹 | 모듈 `build.gradle` 의 jib 설정이 빌드하는 셸의 환경변수(`JWT_SECRET_KEY`, `MYSQL_PASSWORD` 등)를 이미지에 그대로 구워요. 값이 없으면 빌드가 실패하고, 있으면 시크릿이 이미지 레이어에 남아요 | 전체 | - | S | 남음 | P1 | jib `environment` 블록을 지우고 실행 시 주입만. 부하 테스트 빌드는 빈 값으로 우회 중 |
 | G10 | 🔧 | k6 `experimental-prometheus-rw` 출력이 v3 에서 빠질 예정 (2.4.0 에서 경고) | loadtest | - | S | - | P3 | k6 v3 로 올릴 때 OpenTelemetry 출력 + Prometheus OTLP 수신으로 |
 | G11 | 🔧 | 서비스가 실제로 기동하는지 보는 테스트가 CI 에 없어요. 큐 서버(Redis 템플릿 빈 2개)와 queue_manage(`@Scheduled` 의 "10s")가 기동 실패하는 걸 부하 테스트 환경을 띄우다 발견했어요 | 전체 | - | M | - | P2 | CI 에서 loadtest compose 를 띄워 S0 스모크를 돌리는 잡 |
+| G12 | 🧹 | gateway, queue 이미지의 JVM 이 힙을 컨테이너 메모리의 80%(`MaxRAMPercentage`)로 잡아서, 메모리 상한 1GB 에서 부하가 걸리면 OOM 으로 죽어요 (힙 + 메타스페이스 256MB + Netty 다이렉트 버퍼 + ZGC). 부하 테스트 seed 중 게이트웨이가 실제로 죽었어요. k8s 에서 limit 1Gi 면 같은 일이 생겨요 | gateway, queue | - | S | 남음 | P1 | jib `jvmFlags` 를 `-XX:MaxRAMPercentage=50` 정도로, `MaxDirectMemorySize` 명시. 부하 테스트 compose 는 `-Xmx512m` 으로 우회 중 |
+| G13 | 🔧 | Redis 가 다시 뜨면(주소가 바뀌면) 큐 서버가 재연결하지 못하고 명령 타임아웃이 계속돼요 (gateway, queue_manage 는 정상). 부하 테스트 초기화 중 발견 | queue | - | S | 남음 | P2 | Lettuce 재연결/DNS 설정 확인. Redis 장애 복구(redis-recovery.md)의 전제라 S7 전에 원인 파악 |
 
 ## H. 인프라, k8s, 클라우드
 

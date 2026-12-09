@@ -19,3 +19,16 @@ export function loadQueues(file = __ENV.QUEUES_FILE || 'queues.json') {
     return queues;
   });
 }
+
+// seed.js 가 만든 대기자 식별자 [{ q: 큐 순번, id }]. 수십만 개라 반드시 SharedArray 로 읽어요.
+export function loadIds(file = __ENV.IDS_FILE || 'ids.json') {
+  return new SharedArray(`ids:${file}`, () => {
+    let raw;
+    try {
+      raw = open(`${DATA_DIR}/${file}`);
+    } catch (e) {
+      throw new Error(`${DATA_DIR}/${file} 이 없어요. 먼저 seed.js 를 실행해요 (loadtest/README.md).`);
+    }
+    return JSON.parse(raw).entries;
+  });
+}
