@@ -67,7 +67,7 @@ cd D:\repositories\FQS-flexible-queue-service\loadtest
 docker compose --profile build run --rm image-loader
 ```
 
-- 처음에는 의존성을 내려받느라 5~10분 걸려요. 두 번째부터는 `gradle-cache` 볼륨 덕분에 빨라져요.
+- 처음에는 의존성을 내려받느라 5~10분 걸려요 (Ryzen 5 7600 PC 에서 5분 30초). 두 번째부터는 `gradle-cache` 볼륨 덕분에 빨라져요.
 - 코드를 바꾸거나 다른 커밋을 재려면 `.env` 의 `FQS_TAG` 를 바꾸고 다시 실행해요.
 - `docker images fqs/*` 로 6개가 보이면 성공이에요.
 
@@ -144,6 +144,7 @@ docker compose down -v     # Prometheus 기록, Gradle 캐시까지 전부 지�
 | 스모크의 `Prometheus: 큐 서버 N대 UP` 만 실패 | `QUEUE_SERVERS` 와 `--scale` 값이 다르거나, 방금 늘려서 아직 수집 전이에요. 10초 뒤 다시 |
 | k6 가 `error setting rlimit` | 호스트가 파일 디스크립터 한도 65536 을 허용하지 않아요. `.env` 에 `K6_NOFILE=20000` 처럼 낮춰요 |
 | k6 가 `experimental-prometheus-rw output has been deprecated` 경고 | k6 v3 에서 빠질 예정이라는 안내예요. 2.4.0 에서는 동작해요 (백로그 G10) |
+| Git Bash 에서 `/scripts/...` 경로가 `C:/Program Files/Git/scripts/...` 로 바뀌어 실패 | Git Bash(MSYS)가 `/` 로 시작하는 인자를 Windows 경로로 바꿔요. PowerShell 을 쓰거나, Git Bash 에서는 명령 앞에 `MSYS_NO_PATHCONV=1` 을 붙여요 |
 | 이미지 빌드가 너무 느림 | Windows 드라이브(D:)를 컨테이너에 마운트하면 파일 접근이 느려요. 레포를 WSL 안(`\\wsl$\...`)에 클론하면 빨라져요 |
 
 ## 버전 (결과 문서에 그대로 적어요)
