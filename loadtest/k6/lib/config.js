@@ -2,7 +2,17 @@
 import http from 'k6/http';
 
 // k6 는 compose 네트워크 안에서 게이트웨이로 쏴요. Windows 에서 localhost 로 쏘면 WSL2 네트워크 변환 비용이 섞여요.
-export const BASE_URL = __ENV.BASE_URL || 'http://gateway:19091';
+// 가입, 로그인, 큐 생성(bootstrap)은 항상 게이트웨이로 보내요.
+export const GATEWAY_URL = __ENV.GATEWAY_URL || 'http://gateway:19091';
+
+// 진단용 (plan.md 4.2): TARGET=direct 면 게이트웨이를 건너뛰고 큐 서버(queue:19096)를 직접 불러요.
+// 게이트웨이 경유 결과와의 차이가 "게이트웨이 + secret 조회"의 비용이에요. 대표 숫자에는 쓰지 않아요.
+// 직접 호출이라 X-Tenant-Id 가 없어서 이벤트의 tenantId 는 비어 있어요 (측정에는 영향 없음).
+export const TARGET = __ENV.TARGET === 'direct' ? 'direct' : 'gateway';
+export const BASE_URL = __ENV.BASE_URL || (TARGET === 'direct' ? 'http://queue:19096' : GATEWAY_URL);
+
+// 큐 서버가 여러 대면 Docker DNS 가 IP 를 여러 개 돌려줘요. 직접 호출 때 고르게 나뉘도록 돌아가며 골라요.
+export const DNS = { ttl: '1m', select: 'roundRobin', policy: 'preferIPv4' };
 export const PROMETHEUS_URL = __ENV.PROMETHEUS_URL || 'http://prometheus:9090';
 export const DATA_DIR = __ENV.DATA_DIR || '/data';
 

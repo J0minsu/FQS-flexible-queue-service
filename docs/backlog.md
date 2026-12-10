@@ -164,6 +164,7 @@
 | G11 | 🔧 | 서비스가 실제로 기동하는지 보는 테스트가 CI 에 없어요. 큐 서버(Redis 템플릿 빈 2개)와 queue_manage(`@Scheduled` 의 "10s")가 기동 실패하는 걸 부하 테스트 환경을 띄우다 발견했어요 | 전체 | - | M | - | P2 | CI 에서 loadtest compose 를 띄워 S0 스모크를 돌리는 잡 |
 | G12 | 🧹 | gateway, queue 이미지의 JVM 이 힙을 컨테이너 메모리의 80%(`MaxRAMPercentage`)로 잡아서, 메모리 상한 1GB 에서 부하가 걸리면 OOM 으로 죽어요 (힙 + 메타스페이스 256MB + Netty 다이렉트 버퍼 + ZGC). 부하 테스트 seed 중 게이트웨이가 실제로 죽었어요. k8s 에서 limit 1Gi 면 같은 일이 생겨요 | gateway, queue | - | S | 남음 | P1 | jib `jvmFlags` 를 `-XX:MaxRAMPercentage=50` 정도로, `MaxDirectMemorySize` 명시. 부하 테스트 compose 는 `-Xmx512m` 으로 우회 중 |
 | G13 | 🔧 | Redis 가 다시 뜨면(주소가 바뀌면) 큐 서버가 재연결하지 못하고 명령 타임아웃이 계속돼요 (gateway, queue_manage 는 정상). 부하 테스트 초기화 중 발견 | queue | - | S | 남음 | P2 | Lettuce 재연결/DNS 설정 확인. Redis 장애 복구(redis-recovery.md)의 전제라 S7 전에 원인 파악 |
+| G14 | 🔧 | 첫 기준선(2026-12-10, 로컬)에서 병목이 게이트웨이였어요. CPU 2코어 상한에 붙은 채로 진입 1,000(큐 서버 1대)~2,500(2대) req/s, 순번 조회 2,000 req/s 에서 SLO 를 넘었고 Redis 는 CPU 25% 였어요. 큐 데이터 요청마다 `secret:{sha256}` 을 Redis 에서 읽고 SHA-256 을 계산해요 | gateway | G8 | M | 남음 | P2 | 게이트웨이 프로파일링 → secret 조회 로컬 캐시(짧은 TTL), 게이트웨이 수평 확장. 큐 서버 직접 호출(TARGET=direct) 결과와 비교해서 비용을 숫자로 |
 
 ## H. 인프라, k8s, 클라우드
 

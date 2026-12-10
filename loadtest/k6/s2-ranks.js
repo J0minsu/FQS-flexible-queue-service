@@ -8,7 +8,7 @@
 // 기본: 워밍업 1분(2,000/s) → 2,000, 4,000, ... 20,000 req/s 를 2분씩. SLO 가 깨지면 30초 뒤 멈춰요.
 import http from 'k6/http';
 import { check } from 'k6';
-import { BASE_URL, SYSTEM_TAGS, queueParams, parse } from './lib/config.js';
+import { BASE_URL, DNS, SYSTEM_TAGS, queueParams, parse } from './lib/config.js';
 import { loadQueues, loadIds } from './lib/queues.js';
 import { steppedPlan, stageThresholds, stageReport, resultPath, resultMeta } from './lib/steps.js';
 
@@ -36,6 +36,7 @@ export const options = {
     },
   },
   systemTags: SYSTEM_TAGS,
+  dns: DNS,
   summaryTrendStats: ['avg', 'p(50)', 'p(95)', 'p(99)', 'max'],
   thresholds: Object.assign(stageThresholds(plan, 'ranks'), {
     // 표본 검사. WAITING 이 아니면 seed 이후 누가 입장시켰거나 데이터가 섞인 거예요 (초기화 필요)

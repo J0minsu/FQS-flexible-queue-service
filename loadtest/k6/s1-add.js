@@ -10,7 +10,7 @@ import http from 'k6/http';
 import { fail } from 'k6';
 import exec from 'k6/execution';
 import { Rate } from 'k6/metrics';
-import { BASE_URL, SYSTEM_TAGS, EXPECT_2XX_OR_429, queueParams } from './lib/config.js';
+import { BASE_URL, DNS, SYSTEM_TAGS, EXPECT_2XX_OR_429, queueParams } from './lib/config.js';
 import { loadQueues } from './lib/queues.js';
 import { steppedPlan, stageThresholds, stageReport, resultPath, resultMeta } from './lib/steps.js';
 
@@ -40,6 +40,7 @@ export const options = {
     },
   },
   systemTags: SYSTEM_TAGS,
+  dns: DNS,
   summaryTrendStats: ['avg', 'p(50)', 'p(95)', 'p(99)', 'max'],
   thresholds: Object.assign(stageThresholds(plan, 'add'), {
     add_queue_full: ['rate<0.01'],

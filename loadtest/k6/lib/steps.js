@@ -11,7 +11,7 @@
 //
 // "지속 가능 최대 처리량" = SLO 를 전부 지키면서 유지 구간을 끝까지 버틴 가장 높은 단계의 도착률.
 import exec from 'k6/execution';
-import { SLO } from './config.js';
+import { SLO, TARGET } from './config.js';
 
 function parseDuration(s) {
   const m = /^(\d+)(ms|s|m)$/.exec(s);
@@ -152,13 +152,15 @@ function round(v) {
 export function resultPath(scenario) {
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
   const servers = __ENV.QUEUE_SERVERS || 'unknown';
-  return `/results/${scenario}-q${servers}-${ts}.json`;
+  const via = TARGET === 'direct' ? '-direct' : '';
+  return `/results/${scenario}${via}-q${servers}-${ts}.json`;
 }
 
 export function resultMeta(extra = {}) {
   return Object.assign({
     fqsTag: __ENV.FQS_TAG || 'unknown',
     queueServers: __ENV.QUEUE_SERVERS || 'unknown',
+    target: TARGET,
     environment: __ENV.LT_ENV || 'local',
     finishedAt: new Date().toISOString(),
   }, extra);

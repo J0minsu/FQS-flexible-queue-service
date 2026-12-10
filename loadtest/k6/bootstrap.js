@@ -6,9 +6,9 @@
 //
 // k6 는 파일을 쓰는 API 가 없어서, setup() 이 돌려준 값을 handleSummary 에서 파일로 써요.
 import http from 'k6/http';
-import { check, fail } from 'k6';
+import { check, fail, sleep } from 'k6';
 import crypto from 'k6/crypto';
-import { BASE_URL, DATA_DIR, SYSTEM_TAGS, parse, isSuccess } from './lib/config.js';
+import { GATEWAY_URL as BASE_URL, DATA_DIR, SYSTEM_TAGS, parse, isSuccess } from './lib/config.js';
 
 const QUEUE_COUNT = parseInt(__ENV.QUEUE_COUNT || '20', 10);
 // API 상한이 30,000 이에요 (L 등급). 더 많은 대기자가 필요하면 큐 개수를 늘려요.
@@ -26,24 +26,37 @@ export const options = {
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
+// 스택을 막 띄운 직후에는 auth → user 호출이 503(AUTH_004)으로 실패해요. 헬스체크는 통과했어도
+// Eureka 등록과 게이트웨이/Feign 의 목록 갱신(최대 수 초)이 아직이라서요. 5초 간격으로 최대 1분 다시 해요.
+function withRetry(label, send) {
+  let res;
+  for (let i = 0; i < 12; i++) {
+    res = send();
+    if (res.status !== 502 && res.status !== 503 && res.status !== 0) return res;
+    console.log(`[bootstrap] ${label} ${res.status}, 서비스 등록 대기 후 다시 시도 (${i + 1}/12)`);
+    sleep(5);
+  }
+  return res;
+}
+
 export function setup() {
   const runId = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
   const email = `lt${runId}@loadtest.fqs.dev`;
   // 테스트 계정 비밀번호는 실행마다 난수로 만들고 어디에도 남기지 않아요 (로그인은 이 setup 안에서만 해요).
   const password = crypto.sha256(`${runId}${Math.random()}`, 'hex').slice(0, 24);
 
-  const signup = http.post(`${BASE_URL}/auth/signup`, JSON.stringify({
+  const signup = withRetry('signup', () => http.post(`${BASE_URL}/auth/signup`, JSON.stringify({
     groupName: `loadtest-${runId}`,
     groupLeaderName: 'loadtest',
     email,
     password,
-  }), { headers: JSON_HEADERS, tags: { name: 'signup' } });
+  }), { headers: JSON_HEADERS, tags: { name: 'signup' } }));
   if (!check(signup, { 'signup 200': (r) => r.status === 200 })) {
     fail(`가입 실패: ${signup.status} ${signup.body}`);
   }
 
-  const login = http.post(`${BASE_URL}/auth/login/root`, JSON.stringify({ email, password }),
-    { headers: JSON_HEADERS, tags: { name: 'login' } });
+  const login = withRetry('login', () => http.post(`${BASE_URL}/auth/login/root`, JSON.stringify({ email, password }),
+    { headers: JSON_HEADERS, tags: { name: 'login' } }));
   const token = login.headers['Authorization'];
   if (!check(login, { 'login 200 + Authorization 헤더': (r) => r.status === 200 && !!token })) {
     fail(`로그인 실패: ${login.status} ${login.body}`);
@@ -52,8 +65,8 @@ export function setup() {
   const auth = { headers: Object.assign({ Authorization: token }, JSON_HEADERS), tags: { name: 'create_queue' } };
   const queues = [];
   for (let i = 0; i < QUEUE_COUNT; i++) {
-    const res = http.post(`${BASE_URL}/api/queue`,
-      JSON.stringify({ name: `lt-${i}`, maxWaiting: MAX_WAITING }), auth);
+    const res = withRetry('create_queue', () => http.post(`${BASE_URL}/api/queue`,
+      JSON.stringify({ name: `lt-${i}`, maxWaiting: MAX_WAITING }), auth));
     const body = parse(res);
     const ok = check(res, {
       'create_queue 200': (r) => r.status === 200 && isSuccess(body),
