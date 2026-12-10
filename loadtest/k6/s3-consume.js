@@ -12,8 +12,8 @@
 //   각 3분이면 약 13만 명을 입장시켜요.
 import http from 'k6/http';
 import exec from 'k6/execution';
-import { Counter } from 'k6/metrics';
-import { BASE_URL, SYSTEM_TAGS, SLO, queueParams, parse } from './lib/config.js';
+import { Counter, Rate } from 'k6/metrics';
+import { BASE_URL, DNS, SYSTEM_TAGS, SLO, queueParams, parse } from './lib/config.js';
 import { loadQueues, loadIds } from './lib/queues.js';
 import { resultPath, resultMeta } from './lib/steps.js';
 
@@ -36,6 +36,12 @@ PHASES.forEach((p, i) => { p.startSec = WARMUP_SEC + i * (HOLD_SEC + GAP_SEC); }
 const TOTAL_SEC = WARMUP_SEC + PHASES.length * (HOLD_SEC + GAP_SEC);
 
 const admitted = new Counter('consume_admitted_users');
+// 입장 기록은 admitted-ttl(10분) 뒤 사라져서, 일찍 입장한 사람을 조회하면 QUEUE_001(400, 대기열에 없음)이에요.
+// S3 는 14분이라 뒤쪽 단계에서 생겨요. 설계대로의 응답이라 에러율에서 빼고 따로 세요.
+const ranksExpired = new Counter('ranks_admitted_expired');
+// 그 밖의 4xx/5xx 는 진짜 실패예요.
+const ranksUnexpected = new Rate('ranks_unexpected_error');
+const EXPECT_2XX_OR_400 = http.expectedStatuses({ min: 200, max: 299 }, 400);
 const emptyConsume = new Counter('consume_empty');
 
 function phaseNow() {
@@ -81,11 +87,13 @@ for (const p of PHASES) {
   thresholds[`http_req_duration{name:ranks,phase:size${p.size}}`] = ['max>=0'];
 }
 thresholds['http_req_duration{name:ranks,phase:warmup}'] = ['max>=0'];
-thresholds['http_req_failed{name:ranks}'] = [`rate<${SLO.errorRate}`];
+thresholds.ranks_unexpected_error = [`rate<${SLO.errorRate}`];
+thresholds.ranks_admitted_expired = ['count>=0'];
 
 export const options = {
   scenarios,
   systemTags: SYSTEM_TAGS,
+  dns: DNS,
   summaryTrendStats: ['avg', 'p(50)', 'p(95)', 'p(99)', 'max'],
   thresholds,
 };
@@ -102,8 +110,11 @@ export function backgroundRanks() {
   const e = ids[Math.floor(Math.random() * ids.length)];
   const q = queues[e.q];
   // 입장 처리된 사람은 ADMITTED(200)로 답해서 에러가 아니에요
-  http.get(`${BASE_URL}/${q.queueId}/queue/ranks?identifier=${e.id}`,
-    queueParams(q, 'ranks', { tags: { name: 'ranks', phase: phaseNow() } }));
+  const res = http.get(`${BASE_URL}/${q.queueId}/queue/ranks?identifier=${e.id}`,
+    queueParams(q, 'ranks', { tags: { name: 'ranks', phase: phaseNow() }, responseCallback: EXPECT_2XX_OR_400 }));
+  const expired = res.status === 400 && (parse(res) || {}).code === 'QUEUE_001';
+  if (expired) ranksExpired.add(1);
+  ranksUnexpected.add(res.status !== 200 && !expired);
 }
 
 export function consume() {
@@ -140,6 +151,7 @@ export function handleSummary(data) {
     'size | 호출/초 | consume p50 | p95 | p99 | max ms | 입장 인원 | 빈 호출 | 배경 ranks p95 | p99 | max ms',
     ...rows.map((x) => [x.size, x.callsPerSec, r(x.consumeP50), r(x.consumeP95), r(x.consumeP99), r(x.consumeMax),
       x.admittedUsers, x.emptyCalls, r(x.bgRanksP95), r(x.bgRanksP99), r(x.bgRanksMax)].join(' | ')),
+    `입장 기록 만료로 QUEUE_001: ${m('ranks_admitted_expired').count || 0}건 · 그 밖의 순번 조회 실패율: ${((m('ranks_unexpected_error').rate || 0) * 100).toFixed(3)}%`,
     `dropped_iterations(전체): ${m('dropped_iterations').count || 0}`,
     '',
   ];

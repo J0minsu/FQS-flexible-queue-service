@@ -8,19 +8,22 @@
 // 측정이 아니라 준비 단계라서 이 스크립트의 지연은 결과에 쓰지 않아요.
 import http from 'k6/http';
 import { check, fail } from 'k6';
-import { BASE_URL, DATA_DIR, SYSTEM_TAGS, queueParams, parse, isSuccess } from './lib/config.js';
+import { BASE_URL, DATA_DIR, DNS, SYSTEM_TAGS, queueParams, parse, isSuccess } from './lib/config.js';
 import { loadQueues } from './lib/queues.js';
 
 const queues = loadQueues();
 const SEED_QUEUES = Math.min(parseInt(__ENV.SEED_QUEUES || '20', 10), queues.length);
 const PER_QUEUE = parseInt(__ENV.SEED_PER_QUEUE || '7500', 10);
-const CONCURRENCY = parseInt(__ENV.SEED_CONCURRENCY || '200', 10);
+// 동시 요청 수. 200 으로 했더니 배치마다 새 연결을 열어 k6 컨테이너의 임시 포트가 바닥났어요
+// ("cannot assign requested address"). 20 이면 15만 명에 약 3분이에요.
+const CONCURRENCY = parseInt(__ENV.SEED_CONCURRENCY || '20', 10);
 const OUT = __ENV.IDS_FILE || 'ids.json';
 
 export const options = {
   scenarios: { seed: { executor: 'shared-iterations', vus: 1, iterations: 1 } },
   setupTimeout: '30m',
-  batchPerHost: 0, // http.batch 의 호스트당 동시 요청 수 제한(기본 6)을 풀어요
+  batchPerHost: 0,
+  dns: DNS, // http.batch 의 호스트당 동시 요청 수 제한(기본 6)을 풀어요
   systemTags: SYSTEM_TAGS,
   thresholds: { checks: ['rate==1'] },
 };

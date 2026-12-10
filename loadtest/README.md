@@ -187,18 +187,41 @@ docker compose run --rm -e QUEUE_SERVERS=1 k6 run -o experimental-prometheus-rw 
 ### S3 입장 size 영향 (약 14분)
 
 ```powershell
-# S2 를 방금 돌렸으면 초기화 없이 같은 seed 로 바로 해도 돼요 (S2 는 아무도 입장시키지 않아요)
+# S2 뒤에는 반드시 초기화해요. S2 는 과부하로 끝나서, 같은 스택에 바로 이어 돌리면 연결이 전부 타임아웃 나요 (직접 겪었어요)
+docker compose down
+docker compose up -d --wait --scale queue=1
+docker compose run --rm -e QUEUE_COUNT=20 k6 run /scripts/bootstrap.js
+docker compose run --rm -e SEED_QUEUES=20 -e SEED_PER_QUEUE=7500 k6 run /scripts/seed.js
 docker compose run --rm -e QUEUE_SERVERS=1 k6 run -o experimental-prometheus-rw /scripts/s3-consume.js
 ```
 
 - 배경으로 순번 조회 2,000 req/s 를 계속 걸고, consume 의 size 를 1 → 15 → 100 → 1000 으로 3분씩 바꿔요.
 - 결과 표에서 **size 가 커질 때 배경 순번 조회의 p99 가 얼마나 올라가는지**가 핵심이에요. consume.lua 가 도는 동안 Redis 가 다른 명령을 못 받거든요.
+- 입장 기록은 10분 뒤 만료돼요. 14분짜리 실행이라 일찍 입장한 사람을 조회하면 `QUEUE_001`(400)이 나오는데, 설계대로라서 에러율에서 빼고 따로 세요.
+- 배경 순번 조회 2,000 req/s 는 k6 CPU 를 많이 써요. k6 CPU 가 경고선을 넘으면 `-e S3_BG_RATE=1000` 으로 낮춰요.
+
+### 진단: 게이트웨이를 건너뛰고 큐 서버 직접 호출
+
+첫 기준선(2026-12-10)에서 병목이 게이트웨이(CPU 2코어 상한)였어요. 그러면 큐 서버를 늘린 효과와 Redis 의 한계가 게이트웨이에 가려져요.
+`-e TARGET=direct` 를 붙이면 k6 가 `queue:19096` 으로 바로 쏴요 (큐 서버가 여러 대면 Docker DNS 가 돌려주는 IP 를 돌아가며 써요).
+
+```powershell
+docker compose run --rm -e TARGET=direct -e QUEUE_SERVERS=2 k6 run -o experimental-prometheus-rw /scripts/s2-ranks.js
+```
+
+- 결과 파일 이름에 `-direct` 가 붙어요. **대표 숫자에는 쓰지 않아요.** 게이트웨이 경유 결과와의 차이가 "게이트웨이 + secret 조회"의 비용이에요.
+- bootstrap 과 seed 는 그대로 게이트웨이로 가요 (seed 는 `TARGET=direct` 를 붙이면 직접 호출로 더 빨리 채워요).
 
 ### 권장 순서 (plan.md 8장)
 
-1. 큐 서버 1대: S1 → 초기화 → S2 → S3
-2. 큐 서버 2대(`--scale queue=2`, `-e QUEUE_SERVERS=2`): S1 → 초기화 → S2
-3. 같은 실행을 3번 반복해서 중앙값을 써요 (결과 문서는 다음 PR)
+시나리오 사이마다 초기화(down → up → bootstrap, 필요하면 seed)를 해요.
+
+1. 큐 서버 1대: S1 → S2 → S3
+2. 큐 서버 2대(`--scale queue=2`, `-e QUEUE_SERVERS=2`): S1 → S2
+3. 진단: 1대, 2대 각각 S1, S2 를 `TARGET=direct` 로
+4. 같은 실행을 3번 반복해서 중앙값을 써요 (결과 문서는 다음 PR)
+
+측정 전에는 다른 Docker 스택(예: 레포 루트의 docker-compose.yml)과 게임 런처 같은 상주 프로그램도 꺼요.
 
 ### 끄기
 
