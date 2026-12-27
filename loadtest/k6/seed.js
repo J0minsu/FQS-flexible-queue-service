@@ -15,8 +15,9 @@ const queues = loadQueues();
 const SEED_QUEUES = Math.min(parseInt(__ENV.SEED_QUEUES || '20', 10), queues.length);
 const PER_QUEUE = parseInt(__ENV.SEED_PER_QUEUE || '7500', 10);
 // 동시 요청 수. 200 으로 했더니 배치마다 새 연결을 열어 k6 컨테이너의 임시 포트가 바닥났어요
-// ("cannot assign requested address"). 20 이면 15만 명에 약 3분이에요.
-const CONCURRENCY = parseInt(__ENV.SEED_CONCURRENCY || '20', 10);
+// ("cannot assign requested address"). Windows Docker Desktop 에서는 20 도 바닥나서
+// 기본값을 2 로 낮췄어요. 15만 명에 약 2분이에요 (2026-12-13 실측).
+const CONCURRENCY = parseInt(__ENV.SEED_CONCURRENCY || '2', 10);
 const OUT = __ENV.IDS_FILE || 'ids.json';
 
 export const options = {

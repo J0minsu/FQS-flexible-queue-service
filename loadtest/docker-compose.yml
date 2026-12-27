@@ -280,7 +280,8 @@ services:
     profiles: ["k6"]
     user: root # /data 에 queues.json 을 쓰려고요 (EC2 처럼 리눅스 호스트에서 바인드 마운트 권한 문제 방지)
     environment:
-      BASE_URL: http://gateway:19091
+      # BASE_URL 은 일부러 두지 않아요. config.js 가 TARGET(gateway|direct)으로 정해요.
+      # 여기 BASE_URL 을 박아 두면 -e TARGET=direct 가 무시돼요 (2026-12-13 실측에서 겪었어요).
       PROMETHEUS_URL: http://prometheus:9090
       K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
       K6_PROMETHEUS_RW_TREND_STATS: p(50),p(95),p(99),max
